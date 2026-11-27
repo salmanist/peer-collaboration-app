@@ -71,8 +71,7 @@ export default function MyNotesScreen() {
       setNotes((prev) => prev.filter((n) => n.id !== note.id));
     } catch {
       const message = "Couldn't delete these notes. Please try again.";
-      if (Platform.OS === "web") window.alert(message);
-      else Alert.alert(message);
+      Alert.alert(message);
     } finally {
       setDeletingId(null);
     }
@@ -80,11 +79,7 @@ export default function MyNotesScreen() {
 
   const confirmDelete = (note: Note) => {
     const message = `"${note.title}" will be permanently removed. This cannot be undone.`;
-    if (Platform.OS === "web") {
-      if (window.confirm(`Delete these notes?\n\n${message}`)) void performDelete(note);
-      return;
-    }
-    Alert.alert("Delete these notes?", message, [
+        Alert.alert("Delete these notes?", message, [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: () => performDelete(note) },
     ]);

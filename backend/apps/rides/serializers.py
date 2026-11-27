@@ -14,10 +14,18 @@ PIN_MAX_DISTANCE_KM = 5
 LAHORE_BOX = (31.2, 31.8, 73.9, 74.7)
 
 
+from apps.reports.models import student_rating
+
+
 class RideUserSerializer(serializers.ModelSerializer):
+    rating = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ["id", "email", "full_name"]
+        fields = ["id", "email", "full_name", "rating"]
+
+    def get_rating(self, user):
+        return student_rating(user)  # how providers rated this student
 
 
 class LocationSerializer(serializers.ModelSerializer):

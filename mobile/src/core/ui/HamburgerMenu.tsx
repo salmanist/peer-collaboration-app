@@ -20,14 +20,13 @@ export const NAV_ITEMS = [
 ] as const;
 // Floating bottom bar only has room for five; the rest live in the hamburger menu.
 export const BAR_KEYS = ["home", "rides", "library", "resources", "tutoring"] as const;
-const ADMIN_ITEM = { key: "admin", label: "Admin Center", icon: "shield-account-outline", href: "/(app)/admin" } as const;
 const ITEMS = NAV_ITEMS;
 
 const PANEL_WIDTH = Math.min(Dimensions.get("window").width * 0.78, 320);
 const SLIDE_MS = 220;
 
 interface HamburgerMenuProps {
-  active?: (typeof ITEMS)[number]["key"] | "admin";
+  active?: (typeof ITEMS)[number]["key"];
   // Tints the trigger icon for use on a dark hero banner.
   tint?: string;
 }
@@ -37,7 +36,6 @@ interface HamburgerMenuProps {
 // top-level screen renders in its header.
 export function HamburgerMenu({ active, tint }: HamburgerMenuProps) {
   const [open, setOpen] = useState(false);
-  const isAdmin = useSessionStore((state) => state.user?.role === "admin");
   const translateX = useRef(new Animated.Value(-PANEL_WIDTH)).current;
 
   useEffect(() => {
@@ -69,7 +67,7 @@ export function HamburgerMenu({ active, tint }: HamburgerMenuProps) {
         <Animated.View style={[styles.panel, { transform: [{ translateX }] }]}>
           <SafeAreaView style={styles.panelInner} edges={["top", "bottom"]}>
             <Text style={styles.panelTitle}>Menu</Text>
-            {[...ITEMS, ...(isAdmin ? [ADMIN_ITEM] : [])].map((item) => {
+            {ITEMS.map((item) => {
               const focused = item.key === active;
               return (
                 <Pressable key={item.key} style={[styles.row, focused && styles.rowActive]} onPress={() => go(item.href)}>

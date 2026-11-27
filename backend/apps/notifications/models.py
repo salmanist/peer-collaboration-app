@@ -16,6 +16,8 @@ class CampusNotification(models.Model):
     category = models.CharField(max_length=30, default="general")
     priority = models.CharField(max_length=20, choices=PRIORITY_CHOICES, default="normal")
     action_url = models.CharField(max_length=500, blank=True, null=True)
+    # Critical (e.g. security) notices cannot be dismissed or cleared until the user acknowledges them.
+    requires_ack = models.BooleanField(default=False)
     image = models.ImageField(upload_to="notifications/", null=True, blank=True)
 
     # When target_user is null, this is a platform-wide broadcast.
@@ -62,6 +64,10 @@ class UserNotificationState(models.Model):
     is_read = models.BooleanField(default=False)
     dismissed_at = models.DateTimeField(null=True, blank=True)
     read_at = models.DateTimeField(null=True, blank=True)
+    # Cleared = removed from this user's notification panel. The notification row itself is never deleted.
+    is_cleared = models.BooleanField(default=False)
+    cleared_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         unique_together = ("user", "notification")
@@ -78,6 +84,7 @@ def create_user_notification(
     sender=None,
     action_url: str = "",
     category: str = "general",
+    requires_ack: bool = False,
 ) -> CampusNotification:
     """Helper to dispatch a personal in-app alert & notification to a student."""
     return CampusNotification.objects.create(
@@ -88,4 +95,5 @@ def create_user_notification(
         message=message,
         priority=priority,
         action_url=action_url,
+        requires_ack=requires_ack,
     )

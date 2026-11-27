@@ -25,6 +25,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "rest_framework_simplejwt",
+    "rest_framework_simplejwt.token_blacklist",
     "django_filters",
     "drf_spectacular",
     "corsheaders",
@@ -38,6 +39,7 @@ INSTALLED_APPS = [
     "apps.resource_sharing",
     "apps.lost_and_found",
     "apps.peer_tutoring",
+    "apps.reports",
     "apps.notifications",
     "apps.chatbot",
 ]
@@ -94,10 +96,18 @@ DATABASES = {
         # of surfacing as a request error.
         "CONN_MAX_AGE": 600,
         "CONN_HEALTH_CHECKS": True,
+        # Optional: run tests against a differently named scratch database (TEST_DB_NAME in the shell).
+        "TEST": {"NAME": os.environ["TEST_DB_NAME"]} if os.environ.get("TEST_DB_NAME") else {},
     }
 }
 
 AUTH_USER_MODEL = "accounts.User"
+
+# Argon2id first; PBKDF2 stays so existing hashes still verify and are upgraded on the next login.
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+]
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -172,8 +182,9 @@ RESET_WINDOW_MINUTES = 15
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "accounts.auth.RoleAwareJWTAuthentication",
     ),
+    "DEFAULT_THROTTLE_RATES": {"auth": "30/min"},
     "DEFAULT_FILTER_BACKENDS": (
         "django_filters.rest_framework.DjangoFilterBackend",
         "rest_framework.filters.SearchFilter",
@@ -187,7 +198,14 @@ SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=14),
     "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
 }
+# Administrators get much shorter sessions than students (applied in accounts/auth.py).
+ADMIN_ACCESS_TOKEN_LIFETIME = timedelta(minutes=10)
+ADMIN_REFRESH_TOKEN_LIFETIME = timedelta(hours=8)
+LOGIN_MAX_FAILURES = 5
+LOGIN_LOCKOUT_MINUTES = 15
+LOGIN_MAX_PER_IP = 30  # failed attempts per IP per lockout window
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Academic Peer Collaboration and Networking System API",
@@ -202,8 +220,6 @@ CORS_ALLOW_ALL_ORIGINS = True
 LGU_EMAIL_DOMAIN = "lgu.edu.pk"
 EMAIL_OTP_LIFETIME_MINUTES = 15
 
-# Comma-separated emails that are auto-promoted to platform admin (Admin Center + broadcast notifications).
-ADMIN_EMAILS = {e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()}
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 EMBEDDING_DIMENSIONS = 768  # single source for the chatbot vector size
 # Document search runs locally on Ollama (no quota); Gemini only writes the answers.

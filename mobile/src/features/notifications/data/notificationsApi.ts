@@ -14,6 +14,8 @@ export interface CampusNotificationItem {
   is_active: boolean;
   is_popup_dismissed: boolean;
   is_read: boolean;
+  // Critical notices stay until the user acknowledges them (no dismiss, not removed by Clear all).
+  requires_ack?: boolean;
   // True for campus-wide broadcasts from the admins (not a private alert for this student).
   is_broadcast?: boolean;
 }
@@ -41,6 +43,18 @@ export async function fetchCampusNotifications(): Promise<NotificationListRespon
 
 export async function dismissNotificationPopup(notificationId: string): Promise<void> {
   await apiClient.post(`/notifications/${notificationId}/dismiss-popup/`);
+}
+
+export async function clearNotification(notificationId: string): Promise<void> {
+  await apiClient.post(`/notifications/${notificationId}/clear/`);
+}
+
+export async function acknowledgeNotification(notificationId: string): Promise<void> {
+  await apiClient.post(`/notifications/${notificationId}/acknowledge/`);
+}
+
+export async function clearAllNotifications(): Promise<void> {
+  await apiClient.post("/notifications/clear-all/");
 }
 
 export async function markNotificationRead(notificationId: string): Promise<void> {

@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from apps.reports.models import student_rating
 from .models import OnDemandRide, PeerRideChatMessage, PeerRideRequest, Place, RideProfile
 
 VEHICLE_FIELDS = ["vehicle_make", "vehicle_model", "vehicle_colour", "plate_number", "vehicle_seats"]
@@ -10,7 +11,7 @@ class RideProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RideProfile
-        fields = ["id", "role", *VEHICLE_FIELDS, "is_approved", "is_online", "created_at"]
+        fields = ["id", "role", *VEHICLE_FIELDS, "is_approved", "is_suspended", "suspension_reason", "is_online", "created_at"]
         read_only_fields = fields
 
 
@@ -63,17 +64,25 @@ class OnDemandRideSerializer(serializers.ModelSerializer):
     rider = serializers.SerializerMethodField()
     driver = serializers.SerializerMethodField()
     pickup_distance_km = serializers.SerializerMethodField()
+    ratings = serializers.SerializerMethodField()
 
     class Meta:
         model = OnDemandRide
         fields = [
             "id", "status", "cancelled_by", "rider", "driver",
             "pickup_label", "pickup_lat", "pickup_lng", "drop_label", "drop_lat", "drop_lng",
-            "distance_km", "fare", "route", "pickup_distance_km", "created_at", "accepted_at",
+            "distance_km", "fare", "route", "pickup_distance_km", "ratings", "created_at", "accepted_at",
         ]
 
+    def get_ratings(self, ride):
+        if ride.status != OnDemandRide.Status.COMPLETED:
+            return []
+        from apps.reports.ratings import ratings_map
+
+        return ratings_map("ride", [ride.pk])[ride.pk]
+
     def get_rider(self, ride):
-        return {"id": ride.rider_id, "full_name": ride.rider.full_name or ride.rider.email}
+        return {"id": ride.rider_id, "full_name": ride.rider.full_name or ride.rider.email, "rating": student_rating(ride.rider)}
 
     def get_driver(self, ride):
         if ride.driver is None:
@@ -126,12 +135,12 @@ class PeerRideRequestSerializer(serializers.ModelSerializer):
         ]
 
     def get_poster(self, obj):
-        return {"id": obj.poster_id, "full_name": obj.poster.full_name or obj.poster.email}
+        return {"id": obj.poster_id, "full_name": obj.poster.full_name or obj.poster.email, "rating": student_rating(obj.poster)}
 
     def get_responder(self, obj):
         if obj.responder is None:
             return None
-        return {"id": obj.responder_id, "full_name": obj.responder.full_name or obj.responder.email}
+        return {"id": obj.responder_id, "full_name": obj.responder.full_name or obj.responder.email, "rating": student_rating(obj.responder)}
 
 
 class PeerRideChatMessageSerializer(serializers.ModelSerializer):

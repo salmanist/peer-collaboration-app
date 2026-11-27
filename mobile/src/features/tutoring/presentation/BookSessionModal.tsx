@@ -24,22 +24,25 @@ interface Props {
   onSuccess: (sessionId: number) => void;
 }
 
+// Same date / time entry as the Offer a Ride form.
+const dateStr = (offsetDays: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const MERIDIEMS = ["AM", "PM"] as const;
+
 export function BookSessionModal({ visible, tutor, onClose, onSuccess }: Props) {
   const insets = useSafeAreaInsets();
   const [subjectOrSkill, setSubjectOrSkill] = useState(
     tutor.subjects[0] || tutor.skills[0] || "",
   );
-  const [sessionType, setSessionType] = useState<SessionType>(
-    tutor.profile_type === "mentor" ? "skill_mentorship" : "academic",
-  );
   const [meetingMode, setMeetingMode] = useState<MeetingMode>("on_campus");
   const [locationOrLink, setLocationOrLink] = useState("LGU Main Library Discussion Area");
-  const [scheduledDate, setScheduledDate] = useState(() => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    tomorrow.setHours(15, 0, 0, 0);
-    return tomorrow.toISOString().slice(0, 16).replace("T", " ");
-  });
+  const [scheduledDate, setScheduledDate] = useState(dateStr(1));
+  const [hour, setHour] = useState("03");
+  const [minute, setMinute] = useState("00");
+  const [meridiem, setMeridiem] = useState<(typeof MERIDIEMS)[number]>("PM");
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -50,20 +53,30 @@ export function BookSessionModal({ visible, tutor, onClose, onSuccess }: Props) 
       setErrorMsg("Please specify the subject or skill you need assistance with.");
       return;
     }
-    if (!locationOrLink.trim()) {
-      setErrorMsg(meetingMode === "on_campus" ? "Please specify campus location." : "Please provide meeting link/platform.");
+    if (meetingMode === "on_campus" && !locationOrLink.trim()) {
+      setErrorMsg("Please specify campus location.");
       return;
     }
 
-    let parsedDate: Date;
-    try {
-      parsedDate = new Date(scheduledDate.replace(" ", "T"));
-      if (isNaN(parsedDate.getTime())) {
-        setErrorMsg("Please enter date in format: YYYY-MM-DD HH:MM (e.g. 2026-08-25 15:30)");
-        return;
-      }
-    } catch {
-      setErrorMsg("Invalid date format.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate.trim())) {
+      setErrorMsg("Date must be in YYYY-MM-DD format.");
+      return;
+    }
+    const h = Number(hour);
+    const m = Number(minute);
+    if (!hour || !minute || h < 1 || h > 12 || m < 0 || m > 59) {
+      setErrorMsg("Enter a valid time.");
+      return;
+    }
+    const hour24 = meridiem === "PM" ? (h % 12) + 12 : h % 12;
+    const [year, month, day] = scheduledDate.trim().split("-").map(Number);
+    const parsedDate = new Date(year, month - 1, day, hour24, m);
+    if (isNaN(parsedDate.getTime())) {
+      setErrorMsg("That date is not valid.");
+      return;
+    }
+    if (parsedDate.getTime() <= Date.now()) {
+      setErrorMsg("Session time cannot be in the past.");
       return;
     }
 
@@ -74,9 +87,10 @@ export function BookSessionModal({ visible, tutor, onClose, onSuccess }: Props) 
       const session = await createTutoringSession({
         tutor_id: tutor.user_id,
         subject_or_skill: subjectOrSkill.trim(),
-        session_type: sessionType,
+        // Derived from the chosen topic: a skill-only topic is mentorship, otherwise academic.
+        session_type: (!tutor.subjects.includes(subjectOrSkill) && tutor.skills.includes(subjectOrSkill) ? "skill_mentorship" : "academic") as SessionType,
         meeting_mode: meetingMode,
-        location_or_link: locationOrLink.trim(),
+        location_or_link: meetingMode === "online" ? "Online" : locationOrLink.trim(),
         scheduled_at: parsedDate.toISOString(),
         duration_minutes: durationMinutes,
         notes: notes.trim(),
@@ -123,43 +137,6 @@ export function BookSessionModal({ visible, tutor, onClose, onSuccess }: Props) 
                 <Text style={styles.errorText}>{errorMsg}</Text>
               </View>
             ) : null}
-
-            {/* Session Type */}
-            <Text style={styles.label}>Session Type</Text>
-            <View style={styles.optionsRow}>
-              <Pressable
-                style={[styles.optionBtn, sessionType === "academic" && styles.optionBtnActive]}
-                onPress={() => setSessionType("academic")}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <MaterialCommunityIcons
-                    name="book-open-outline"
-                    size={15}
-                    color={sessionType === "academic" ? appColors.primary : appColors.textSecondary}
-                    style={{ marginRight: 5 }}
-                  />
-                  <Text style={[styles.optionText, sessionType === "academic" && styles.optionTextActive]}>
-                    Academic
-                  </Text>
-                </View>
-              </Pressable>
-              <Pressable
-                style={[styles.optionBtn, sessionType === "skill_mentorship" && styles.optionBtnActive]}
-                onPress={() => setSessionType("skill_mentorship")}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <MaterialCommunityIcons
-                    name="briefcase-outline"
-                    size={15}
-                    color={sessionType === "skill_mentorship" ? appColors.primary : appColors.textSecondary}
-                    style={{ marginRight: 5 }}
-                  />
-                  <Text style={[styles.optionText, sessionType === "skill_mentorship" && styles.optionTextActive]}>
-                    Skill Mentorship
-                  </Text>
-                </View>
-              </Pressable>
-            </View>
 
             {/* Subject or Skill Selection */}
             <Text style={styles.label}>Topic / Subject / Skill *</Text>
@@ -230,23 +207,86 @@ export function BookSessionModal({ visible, tutor, onClose, onSuccess }: Props) 
               </Pressable>
             </View>
 
-            {/* Location or Link */}
-            <TextInput
-              style={[styles.input, { marginTop: 12 }]}
-              value={locationOrLink}
-              onChangeText={setLocationOrLink}
-              placeholder={meetingMode === "on_campus" ? "Campus Location (e.g. LGU CS Lab 3, Library Pod 2)" : "Online Platform / Link (e.g. Google Meet, Discord ID)"}
-              placeholderTextColor={appColors.textMuted}
-            />
+            {/* Campus place; online sessions get their Meet/Zoom/Discord link after the tutor accepts */}
+            {meetingMode === "on_campus" ? (
+              <TextInput
+                style={[styles.input, { marginTop: 12 }]}
+                value={locationOrLink}
+                onChangeText={setLocationOrLink}
+                placeholder="Campus Location (e.g. LGU CS Lab 3, Library Pod 2)"
+                placeholderTextColor={appColors.textMuted}
+              />
+            ) : (
+              <Text style={[styles.label, { marginTop: 12, fontWeight: "500" }]}>
+                After the tutor accepts, you or the tutor add a Google Meet, Zoom or Discord link on the session card. The session can start once a link is added.
+              </Text>
+            )}
 
-            {/* Date & Time */}
+            {/* Date */}
+            <Text style={styles.label}>Date *</Text>
             <TextInput
-              style={[styles.input, { marginTop: 12 }]}
+              style={styles.input}
+              placeholder="Date (YYYY-MM-DD)"
+              placeholderTextColor={appColors.textMuted}
               value={scheduledDate}
               onChangeText={setScheduledDate}
-              placeholder="Scheduled Date & Time (YYYY-MM-DD HH:MM, e.g. 2026-08-25 15:00)"
-              placeholderTextColor={appColors.textMuted}
             />
+            <View style={[styles.optionsWrap, { marginTop: 8 }]}>
+              {[
+                { label: "Today", value: dateStr(0) },
+                { label: "Tomorrow", value: dateStr(1) },
+                { label: "In 2 days", value: dateStr(2) },
+              ].map((preset) => {
+                const isSelected = scheduledDate === preset.value;
+                return (
+                  <Pressable
+                    key={preset.label}
+                    style={[styles.optionPill, isSelected && styles.optionPillSelected]}
+                    onPress={() => setScheduledDate(preset.value)}
+                  >
+                    <Text style={[styles.optionPillText, isSelected && styles.optionPillTextSelected]}>{preset.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* Time */}
+            <Text style={styles.label}>Time *</Text>
+            <View style={styles.timeInputRow}>
+              <TextInput
+                style={[styles.input, styles.timeBox]}
+                placeholder="03"
+                placeholderTextColor={appColors.textMuted}
+                value={hour}
+                onChangeText={setHour}
+                keyboardType="number-pad"
+                maxLength={2}
+              />
+              <Text style={styles.colon}>:</Text>
+              <TextInput
+                style={[styles.input, styles.timeBox]}
+                placeholder="00"
+                placeholderTextColor={appColors.textMuted}
+                value={minute}
+                onChangeText={setMinute}
+                keyboardType="number-pad"
+                maxLength={2}
+              />
+              <View style={styles.optionsWrap}>
+                {MERIDIEMS.map((mer) => {
+                  const isSelected = meridiem === mer;
+                  return (
+                    <Pressable
+                      key={mer}
+                      style={[styles.optionPill, isSelected && styles.optionPillSelected, { paddingHorizontal: 16 }]}
+                      onPress={() => setMeridiem(mer)}
+                    >
+                      <Text style={[styles.optionPillText, isSelected && styles.optionPillTextSelected]}>{mer}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
 
             {/* Duration */}
             <Text style={styles.label}>Duration</Text>
@@ -295,6 +335,14 @@ export function BookSessionModal({ visible, tutor, onClose, onSuccess }: Props) 
 }
 
 const styles = StyleSheet.create({
+  optionsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  optionPill: { backgroundColor: appColors.white, borderWidth: 1, borderColor: appColors.border, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 7 },
+  optionPillSelected: { backgroundColor: appColors.surfaceMuted, borderColor: appColors.primary },
+  optionPillText: { color: appColors.textSecondary, fontSize: 12, fontWeight: "600" },
+  optionPillTextSelected: { color: appColors.primary, fontWeight: "800" },
+  timeInputRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  timeBox: { width: 60, textAlign: "center", padding: 10 },
+  colon: { fontSize: 18, fontWeight: "700", color: appColors.textSecondary },
   modalOverlay: {
     flex: 1,
     backgroundColor: appColors.inkA08,

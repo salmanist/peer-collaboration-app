@@ -7,6 +7,7 @@ import { router } from "expo-router";
 import { useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -19,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CoursePicker } from "../../../core/ui/CoursePicker";
 import type { AcademicCourse } from "../../../core/network/coursesApi";
 import { submitNote } from "../data/notesApi";
+import { uploadErrorMessage } from "../../../core/network/errorMessage";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
 
 export default function UploadNoteScreen() {
@@ -36,7 +38,11 @@ export default function UploadNoteScreen() {
 
   const pickFiles = async () => {
     const result = await DocumentPicker.getDocumentAsync({ multiple: true });
-    if (!result.canceled) setFiles((prev) => [...prev, ...result.assets]);
+    if (result.canceled) return;
+    const tooBig = result.assets.filter((a) => a.size != null && a.size > 10 * 1024 * 1024);
+    const ok = result.assets.filter((a) => !tooBig.includes(a));
+    if (tooBig.length) Alert.alert("Some files weren't added", `${tooBig.map((a) => a.name).join(", ")} ${tooBig.length > 1 ? "are" : "is"} larger than 10MB.`);
+    setFiles((prev) => [...prev, ...ok]);
   };
 
   const removeFile = (index: number) => {
@@ -64,8 +70,9 @@ export default function UploadNoteScreen() {
       });
       setSubmitted(true);
     } catch (err: any) {
-      const detail = err?.response?.data;
-      setError(typeof detail === "object" ? Object.values(detail).flat().join(" ") : "Couldn't share these notes.");
+      const msg = uploadErrorMessage(err, "Couldn't share these notes.");
+      setError(msg);
+      Alert.alert("Upload failed", msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -173,7 +180,7 @@ export default function UploadNoteScreen() {
                 <MaterialCommunityIcons name="cloud-upload-outline" size={24} color={appColors.primary} />
               </View>
               <Text style={styles.uploadAreaTitle}>Tap to select documents or PDFs</Text>
-              <Text style={styles.uploadAreaSub}>PDF, PPTX, DOCX up to 25MB</Text>
+              <Text style={styles.uploadAreaSub}>PDF, PPTX, DOCX up to 10MB each</Text>
             </Pressable>
 
             {files.length > 0 && (

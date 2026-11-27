@@ -28,6 +28,9 @@ class RideProfile(models.Model):
     )
     # Drivers can't go online until an admin ticks this.
     is_approved = models.BooleanField(default=False)
+    # Set when 3 reports were upheld. Blocks driving like an unapproved profile; only an admin approval lifts it.
+    is_suspended = models.BooleanField(default=False)
+    suspension_reason = models.CharField(max_length=255, blank=True, default="")
     # Driver live state, refreshed by the driver's phone every few seconds.
     is_online = models.BooleanField(default=False)
     last_lat = models.FloatField(null=True, blank=True)
@@ -122,6 +125,8 @@ class PeerRideRequest(models.Model):
     OPEN_STATUSES = [Status.OPEN]
     # Auto-expire OPEN requests that nobody accepts within this many minutes.
     EXPIRE_MINUTES = 30
+    # A matched lift still open after this long counts as finished (nobody pressed End ride).
+    ACCEPTED_EXPIRE_MINUTES = 180
 
     poster = models.ForeignKey(
         settings.AUTH_USER_MODEL,

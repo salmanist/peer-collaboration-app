@@ -10,6 +10,7 @@ import {
   Image,
   KeyboardAvoidingView,
   Modal,
+  Alert,
   Platform,
   Pressable,
   StyleSheet,
@@ -20,9 +21,12 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { ImageSourceModal } from "../../../core/components/ImageSourceModal";
 import { useSessionStore } from "../../../core/auth/session";
 import { ChatHistorySkeleton } from "../../../core/components/Skeleton";
+import { RateStudentModal } from "../../reports/presentation/RateStudentModal";
 import { API_BASE_URL } from "../../../core/network/apiClient";
 import {
+  completePeerRequest,
   fetchPeerRideChatMessages,
+  type PaginatedPeerRideChatMessages,
   sendPeerRideChatMessage,
   type PeerRideChatMessage,
 } from "../data/ondemandApi";
@@ -47,16 +51,21 @@ function getImageUrl(imagePath: string | null) {
 }
 
 // Where a chat gets its messages from. The lift board and the scheduled carpools share this one screen.
+type PeerReview = NonNullable<PaginatedPeerRideChatMessages["review"]>;
+
 export interface ChatSource {
-  fetchMessages: (id: number) => Promise<{ results: PeerRideChatMessage[]; is_closed?: boolean }>;
+  fetchMessages: (id: number) => Promise<{ results: PeerRideChatMessage[]; is_closed?: boolean; review?: PeerReview }>;
   sendMessage: (id: number, payload: { body?: string; imageUri?: string }) => Promise<PeerRideChatMessage>;
   socketPath: (id: number) => string;
+  /** Present when a participant can end the ride from the chat. */
+  endRide?: (id: number) => Promise<unknown>;
 }
 
 const PEER_SOURCE: ChatSource = {
   fetchMessages: fetchPeerRideChatMessages,
   sendMessage: sendPeerRideChatMessage,
   socketPath: (id) => `/ws/ondemand/peer-requests/${id}/chat/`,
+  endRide: completePeerRequest,
 };
 
 export function PeerRideChatScreen({ source = PEER_SOURCE }: { source?: ChatSource }) {
@@ -80,6 +89,10 @@ export function PeerRideChatScreen({ source = PEER_SOURCE }: { source?: ChatSour
   const [errorMessage, setErrorMessage] = useState("");
   // Set once the ride has ended: history stays readable but nobody can send any more.
   const [isClosed, setIsClosed] = useState(false);
+  const [isEnding, setIsEnding] = useState(false);
+  // Review form for the other person once the ride is completed (opens once, for whoever is in the chat).
+  const [reviewDue, setReviewDue] = useState<PeerReview | null>(null);
+  const reviewPrompted = useRef(false);
   const [viewerImageUrl, setViewerImageUrl] = useState<string | null>(null);
 
   const addMessage = useCallback((message: PeerRideChatMessage) => {
@@ -94,6 +107,10 @@ export function PeerRideChatScreen({ source = PEER_SOURCE }: { source?: ChatSour
     try {
       const response = await source.fetchMessages(parsedRequestId);
       if (response?.is_closed) setIsClosed(true);
+      if (response?.review && !response.review.done && !reviewPrompted.current) {
+        reviewPrompted.current = true;
+        setReviewDue(response.review);
+      }
       if (response?.results) {
         setMessages((prev) => {
           const existingIds = new Set(prev.map((m) => m.id));
@@ -250,6 +267,30 @@ export function PeerRideChatScreen({ source = PEER_SOURCE }: { source?: ChatSour
     }
   };
 
+  const confirmEnd = () =>
+    Alert.alert("End ride?", "Mark this ride as finished. The chat will close.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "End ride",
+        onPress: async () => {
+          setIsEnding(true);
+          try {
+            await source.endRide?.(parsedRequestId);
+            await syncMessages(); // closes the chat and opens the review form
+          } catch (err: any) {
+            Alert.alert("Couldn't end the ride", err?.response?.data?.detail ?? "Please try again.");
+          } finally {
+            setIsEnding(false);
+          }
+        },
+      },
+    ]);
+
+  const closeReview = () => {
+    setReviewDue(null);
+    goBack("/(app)/rides");
+  };
+
   const canSend = (draft.trim().length > 0 || selectedImage !== null) && !isSending;
 
   if (isLoading) {
@@ -293,7 +334,25 @@ export function PeerRideChatScreen({ source = PEER_SOURCE }: { source?: ChatSour
             {routeSummary ? `Trip: ${routeSummary}` : "Live coordination for your ride"}
           </Text>
         </View>
+        {source.endRide && !isClosed ? (
+          <Pressable onPress={confirmEnd} disabled={isEnding} style={[styles.backBtn, { width: "auto", paddingHorizontal: 12, flexDirection: "row", gap: 4 }, isEnding && { opacity: 0.6 }]}>
+            <MaterialCommunityIcons name="flag-checkered" size={16} color={appColors.white} />
+            <Text style={{ color: appColors.white, fontWeight: "700", fontSize: 12 }}>End ride</Text>
+          </Pressable>
+        ) : null}
       </View>
+
+      {reviewDue ? (
+        <RateStudentModal
+          visible
+          asProvider={reviewDue.role === "passenger"}
+          onClose={closeReview}
+          studentId={reviewDue.partner_id}
+          studentName={reviewDue.partner_name}
+          source="peer_lift"
+          sourceId={parsedRequestId}
+        />
+      ) : null}
 
       {/* Error banner */}
       {!!errorMessage && (

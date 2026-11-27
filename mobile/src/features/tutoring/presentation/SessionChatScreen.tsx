@@ -13,6 +13,7 @@ import {
   StatusBar,
   StyleSheet,
   View,
+  Linking,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -29,6 +30,7 @@ import {
   sendSessionChatMessage,
   updateTutoringSessionStatus,
 } from "../data/tutoringApi";
+import { RateStudentModal } from "../../reports/presentation/RateStudentModal";
 import { RateTutorModal } from "./RateTutorModal";
 import type { TutoringChatMessage, TutoringSession } from "../tutoring";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
@@ -69,6 +71,7 @@ export function SessionChatScreen() {
   const [isCompleting, setIsCompleting] = useState(false);
   const [showRatingModal, setShowRatingModal] = useState(false);
   const [hasAutoPromptedReview, setHasAutoPromptedReview] = useState(false);
+  const [showLearnerReview, setShowLearnerReview] = useState(false);
 
   const flatListRef = useRef<FlatList>(null);
   const socketRef = useRef<WebSocket | null>(null);
@@ -105,7 +108,8 @@ export function SessionChatScreen() {
               if (isUserLearner) {
                 setShowRatingModal(true);
               } else {
-                Alert.alert("Session Completed", "Great job! The tutoring session is now marked completed.");
+                setHasAutoPromptedReview(true);
+                setShowLearnerReview(true);
               }
             } catch (err) {
               console.error("Error completing session:", err);
@@ -125,8 +129,9 @@ export function SessionChatScreen() {
     try {
       const msgs = await fetchSessionChatMessages(Number(sessionId));
       setMessages(msgs.results || []);
-    } catch (err) {
-      console.error("Error fetching chat messages:", err);
+    } catch (err: any) {
+      // 403 = chat not open for this session (not accepted/completed, or not a participant): expected, not an error.
+      if (err?.response?.status !== 403) console.error("Error fetching chat messages:", err);
     }
   }, [sessionId]);
 
@@ -145,6 +150,17 @@ export function SessionChatScreen() {
       ) {
         setHasAutoPromptedReview(true);
         setShowRatingModal(true);
+      }
+
+      // Tutor gets the same one-time prompt to review the learner
+      if (
+        data.status === "completed" &&
+        data.tutor_id === user?.id &&
+        !data.ratings?.some((r) => r.label.toLowerCase().includes("tutor")) &&
+        !hasAutoPromptedReview
+      ) {
+        setHasAutoPromptedReview(true);
+        setShowLearnerReview(true);
       }
     } catch (err) {
       console.error("Error loading session:", err);
@@ -319,10 +335,25 @@ export function SessionChatScreen() {
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: "row", alignItems: "center" }}>
               <MaterialCommunityIcons name="circle" size={10} color={appColors.icon} style={{ marginRight: 5 }} />
-              <Text style={styles.activeSessionBadgeText}>Active Session</Text>
+              <Text style={styles.activeSessionBadgeText}>{session.started_at ? "Session in progress" : "Session accepted"}</Text>
             </View>
-            <Text style={styles.activeSessionSub}>Finished meeting? Tap to complete:</Text>
+            <Text style={styles.activeSessionSub}>
+              {!session.started_at
+                ? "Not started yet. Either of you can start it from the Sessions screen."
+                : isUserLearner
+                ? "When the session ends, complete it from the Sessions screen."
+                : "Finished meeting? Tap to complete:"}
+            </Text>
           </View>
+          {session.meeting_mode === "online" && session.meeting_link ? (
+            <Pressable style={styles.completeChatSessionBtn} onPress={() => void Linking.openURL(session.meeting_link!)}>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <MaterialCommunityIcons name="video-outline" size={15} color={appColors.text} style={{ marginRight: 4 }} />
+                <Text style={styles.completeChatSessionBtnText}>Join meeting</Text>
+              </View>
+            </Pressable>
+          ) : null}
+          {session.started_at && !isUserLearner ? (
           <Pressable
             style={styles.completeChatSessionBtn}
             onPress={handleManualComplete}
@@ -337,6 +368,7 @@ export function SessionChatScreen() {
               </View>
             )}
           </Pressable>
+          ) : null}
         </View>
       )}
 
@@ -482,6 +514,20 @@ export function SessionChatScreen() {
             setShowRatingModal(false);
             void refreshSession();
           }}
+        />
+      )}
+
+      {showLearnerReview && session && (
+        <RateStudentModal
+          visible
+          onClose={() => {
+            setShowLearnerReview(false);
+            void refreshSession();
+          }}
+          studentId={session.learner_id}
+          studentName={session.learner_name}
+          source="tutoring"
+          sourceId={session.id}
         />
       )}
 

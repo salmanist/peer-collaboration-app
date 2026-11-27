@@ -141,9 +141,7 @@ export function PeerLiftBoard({ isModalOpen, onCloseModal, onOpenModal, searchQu
         .finally(() => setActionLoadingId(null));
     };
 
-    if (Platform.OS === "web") {
-      if (window.confirm(confirmMessage)) proceed();
-    } else {
+    {
       Alert.alert("Confirm Lift Connection", confirmMessage, [
         { text: "Cancel", style: "cancel" },
         { text: "Confirm", onPress: proceed },

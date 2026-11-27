@@ -27,6 +27,7 @@ export default function ForgotPasswordScreen() {
   const [code, setCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [codeVerified, setCodeVerified] = useState(false);
   const [debugOtp, setDebugOtp] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -50,6 +51,8 @@ export default function ForgotPasswordScreen() {
     try {
       const data = await forgotPassword(cleanEmail);
       if (data.debug_otp) setDebugOtp(data.debug_otp);
+      setCode("");
+      setCodeVerified(false);
       setStep("reset");
     } catch (err: any) {
       if (axios.isAxiosError(err)) {
@@ -63,12 +66,26 @@ export default function ForgotPasswordScreen() {
     }
   };
 
-  const handleResetPassword = async () => {
+  const handleVerifyCode = async () => {
     const cleanCode = code.trim();
-    if (!cleanCode || cleanCode.length < 6) {
+    if (cleanCode.length < 6) {
       setError("Please enter the 6-digit verification code.");
       return;
     }
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await resetPassword({ email: email.trim().toLowerCase(), code: cleanCode });
+      setCodeVerified(true);
+    } catch (err: any) {
+      setError(axios.isAxiosError(err) ? err.response?.data?.detail || "Invalid or expired code." : "Could not verify the code. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    const cleanCode = code.trim();
     if (newPassword.length < 6) {
       setError("New password must be at least 6 characters long.");
       return;
@@ -184,15 +201,35 @@ export default function ForgotPasswordScreen() {
               </View>
             ) : null}
 
-            <TextInput
-              style={[styles.input, styles.otpInput]}
-              placeholder="Enter 6-Digit OTP Code"
-              placeholderTextColor={appColors.textMuted}
-              value={code}
-              onChangeText={setCode}
-              keyboardType="number-pad"
-              maxLength={6}
-            />
+            {!codeVerified ? (
+              <>
+                <TextInput
+                  style={[styles.input, styles.otpInput]}
+                  placeholder="Enter 6-Digit OTP Code"
+                  placeholderTextColor={appColors.textMuted}
+                  value={code}
+                  onChangeText={setCode}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                />
+                <Pressable
+                  style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
+                  onPress={() => void handleVerifyCode()}
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? (
+                    <ActivityIndicator color={appColors.black} size="small" />
+                  ) : (
+                    <Text style={styles.submitButtonText}>Verify Code</Text>
+                  )}
+                </Pressable>
+              </>
+            ) : (
+              <>
+                <View style={[styles.debugOtpBox, { marginBottom: 0 }]}>
+                  <MaterialCommunityIcons name="check-circle-outline" size={15} color={appColors.primary} style={{ marginRight: 6 }} />
+                  <Text style={styles.debugOtpText}>Code verified. Choose a new password.</Text>
+                </View>
 
             <PasswordInput
               containerStyle={{ marginTop: 12 }}
@@ -221,6 +258,8 @@ export default function ForgotPasswordScreen() {
                 <Text style={styles.submitButtonText}>Reset Password & Log In</Text>
               )}
             </Pressable>
+              </>
+            )}
 
             <Pressable
               style={styles.resendBtn}

@@ -108,7 +108,9 @@ export default function MyPrintJobsScreen() {
               footer={
                 section.title === "Completed Orders"
                   ? `Done ${new Date(item.completed_at ?? item.created_at).toLocaleString()}`
-                  : `From ${item.requester.full_name || item.requester.email}`
+                  : `From ${item.requester.full_name || item.requester.email} · ${
+                      item.requester.rating?.count ? `${item.requester.rating.average.toFixed(1)} stars (${item.requester.rating.count})` : "New student"
+                    }`
               }
             />
           )}

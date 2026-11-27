@@ -4,7 +4,8 @@ import { goBack } from "../../../core/navigation/goBack";
 import { Text } from "../../../core/ui/AppText";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { RateStudentModal } from "../../reports/presentation/RateStudentModal";
 import {
   ActivityIndicator,
   Platform,
@@ -59,6 +60,10 @@ export default function RideDetailScreen() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isActing, setIsActing] = useState(false);
+  const [reviewingRequest, setReviewingRequest] = useState<RideJoinRequest | null>(null);
+  // After the driver ends the ride, the review form opens for each passenger in turn.
+  const [autoReview, setAutoReview] = useState(false);
+  const askedPassengers = useRef(new Set<number>());
   // Road path between the two points (from the same routing service the fare quote uses).
   const [roadPath, setRoadPath] = useState<[number, number][] | undefined>(undefined);
 
@@ -97,6 +102,27 @@ export default function RideDetailScreen() {
       load();
     }, [load]),
   );
+
+  // Passenger gets the driver review form automatically once, as soon as the ride is seen finished.
+  const [rateDriverOpen, setRateDriverOpen] = useState(false);
+  const autoPrompted = useRef(false);
+  useEffect(() => {
+    if (ride?.status === "completed" && ride.my_request_status === "accepted" && ride.driver_rated === false && !autoPrompted.current) {
+      autoPrompted.current = true;
+      setRateDriverOpen(true);
+    }
+  }, [ride]);
+
+  useEffect(() => {
+    if (!autoReview || reviewingRequest || ride?.status !== "completed") return;
+    const next = requests.find((r) => r.status === "accepted" && !r.passenger_rated && !askedPassengers.current.has(r.id));
+    if (next) {
+      askedPassengers.current.add(next.id);
+      setReviewingRequest(next);
+    } else {
+      setAutoReview(false);
+    }
+  }, [autoReview, reviewingRequest, requests, ride?.status]);
 
   const openChat = (joinRequestId: number, partnerName: string) => {
     router.push({
@@ -265,7 +291,7 @@ export default function RideDetailScreen() {
             {ride.status === "in_progress" && (
               <Pressable
                 style={styles.primaryBtn}
-                onPress={() => confirmAction("End Ride?", "Are you sure you want to end this ride?", () => runAction(() => completeRide(rideId)), "End Ride")}
+                onPress={() => confirmAction("End Ride?", "Are you sure you want to end this ride?", () => runAction(async () => { await completeRide(rideId); setAutoReview(true); }), "End Ride")}
                 disabled={isActing}
               >
                 <MaterialCommunityIcons name="check-circle-outline" size={18} color={appColors.white} style={{ marginRight: 6 }} />
@@ -292,7 +318,9 @@ export default function RideDetailScreen() {
                     <View style={styles.requestTop}>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.requesterName}>{request.requester.full_name}</Text>
-                        <Text style={styles.requesterSub}>{request.requester.email}</Text>
+                        <Text style={styles.requesterSub}>
+                          {request.requester.email} · {request.requester.rating?.count ? `${request.requester.rating.average.toFixed(1)} stars (${request.requester.rating.count})` : "New student"}
+                        </Text>
                       </View>
                       <View style={[styles.badge, { backgroundColor: reqTone.bg }]}>
                         <Text style={[styles.badgeText, { color: reqTone.text }]}>{request.status.toUpperCase()}</Text>
@@ -305,6 +333,13 @@ export default function RideDetailScreen() {
                         <Text style={styles.chatBtnText}>
                           {ride.status === "completed" ? "View chat (closed)" : `Chat with ${request.requester.full_name}`}
                         </Text>
+                      </Pressable>
+                    )}
+
+                    {request.status === "accepted" && ride.status === "completed" && !request.passenger_rated && (
+                      <Pressable style={styles.chatBtn} onPress={() => setReviewingRequest(request)}>
+                        <MaterialCommunityIcons name="account-star-outline" size={16} color={appColors.primary} style={{ marginRight: 6 }} />
+                        <Text style={styles.chatBtnText}>Rate / report passenger</Text>
                       </Pressable>
                     )}
 
@@ -380,6 +415,13 @@ export default function RideDetailScreen() {
               </View>
             )}
 
+            {ride.my_request_status === "accepted" && ride.status === "completed" && !ride.driver_rated && (
+              <Pressable style={[styles.chatBtn, { marginTop: 12 }]} onPress={() => setRateDriverOpen(true)}>
+                <MaterialCommunityIcons name="star-outline" size={16} color={appColors.primary} style={{ marginRight: 6 }} />
+                <Text style={styles.chatBtnText}>Rate driver</Text>
+              </Pressable>
+            )}
+
             {ride.my_request_status === "accepted" && ride.my_request_id != null && (
               <Pressable style={[styles.chatBtn, { marginTop: 12 }]} onPress={() => openChat(ride.my_request_id as number, ride.offerer.full_name)}>
                 <MaterialCommunityIcons name="chat-outline" size={16} color={appColors.primary} style={{ marginRight: 6 }} />
@@ -391,6 +433,33 @@ export default function RideDetailScreen() {
           </View>
         )}
       </ScrollView>
+      {rateDriverOpen && ride.offerer ? (
+        <RateStudentModal
+          visible
+          asProvider
+          onClose={() => {
+            setRateDriverOpen(false);
+            void load();
+          }}
+          studentId={ride.offerer.id}
+          studentName={ride.offerer.full_name}
+          source="scheduled_ride"
+          sourceId={ride.id}
+        />
+      ) : null}
+      {reviewingRequest ? (
+        <RateStudentModal
+          visible
+          onClose={() => {
+            setReviewingRequest(null);
+            void load();
+          }}
+          studentId={reviewingRequest.requester.id}
+          studentName={reviewingRequest.requester.full_name}
+          source="scheduled_ride"
+          sourceId={ride.id}
+        />
+      ) : null}
     </View>
   );
 }

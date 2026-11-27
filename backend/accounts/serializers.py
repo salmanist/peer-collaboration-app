@@ -28,6 +28,8 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def validate_email(self, email):
         email = email.lower()
+        if User.objects.filter(email=email, role=User.Role.ADMIN).exists():
+            raise serializers.ValidationError("This email can't be used for registration.")
         if not email.endswith("@" + settings.LGU_EMAIL_DOMAIN):
             raise serializers.ValidationError(
                 f"Registration is only open to @{settings.LGU_EMAIL_DOMAIN} email addresses."
@@ -64,7 +66,8 @@ class ResendCodeSerializer(serializers.Serializer):
 class ResetPasswordSerializer(serializers.Serializer):
     email = serializers.EmailField()
     code = serializers.CharField(max_length=6)
-    new_password = serializers.CharField(min_length=6)
+    # Omitted = "just check the code" (step 1 of the reset flow); the code is only consumed with a password.
+    new_password = serializers.CharField(min_length=6, required=False)
 
 
 class UserSerializer(serializers.ModelSerializer):

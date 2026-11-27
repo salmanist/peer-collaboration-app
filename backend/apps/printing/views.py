@@ -102,10 +102,13 @@ class MyPrinterProfileView(APIView):
                 "New Printer Request in Admin Center",
                 f"{request.user.full_name or request.user.email} registered as a campus printer. Tap to review.",
                 sender=request.user,
+                tab="printing",
             )
         return Response(PrinterProfileSerializer(self._current(request.user)).data)
 
     def delete(self, request):
+        if PrinterProfile.objects.filter(user=request.user, is_suspended=True).exists():
+            return Response({"detail": "Your printer profile is disabled. Only an administrator can lift it."}, status=status.HTTP_403_FORBIDDEN)
         if PrintRequest.objects.filter(printer=request.user, status=PrintRequest.Status.ACCEPTED).exists():
             return Response(
                 {"detail": "Finish or release your accepted jobs before stopping."}, status=status.HTTP_400_BAD_REQUEST

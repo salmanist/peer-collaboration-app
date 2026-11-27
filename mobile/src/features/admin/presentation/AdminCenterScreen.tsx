@@ -2,14 +2,20 @@ import { colors as appColors, headerGrow } from "../../../core/ui/theme";
 import { LoadingSkeleton } from "../../../core/components/LoadingSkeleton";
 import { Text, TextInput } from "../../../core/ui/AppText";
 import { AdminModulePanel } from "./AdminModulePanel";
+import { WarningChip } from "./WarningChip";
+import { RatingPair } from "../../reports/presentation/RatingPair";
+import { AdminReportsPanel } from "./AdminReportsPanel";
+import { AdminAuditPanel } from "./AdminAuditPanel";
+import { signOut } from "../../../core/auth/signOut";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Image,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -59,47 +65,23 @@ import {
   updateAdminTutoring,
   deleteAdminUser,
   updateAdminUser,
-  verifyAdminPassword,
 } from "../data/adminApi";
 import { useCampusNotificationStore } from "../../notifications/useCampusNotificationStore";
 import { CampusNotificationItem } from "../../notifications/data/notificationsApi";
 
-type AdminTab = "overview" | "broadcasts" | "marketplace" | "lost_found" | "tutoring" | "catalog" | "users" | "printing" | "library" | "rides";
+type AdminTab = "overview" | "broadcasts" | "marketplace" | "lost_found" | "tutoring" | "catalog" | "users" | "printing" | "library" | "rides" | "reports" | "audit";
 
 export function AdminCenterScreen() {
   const insets = useSafeAreaInsets();
   const user = useSessionStore((state) => state.user);
   const isHydrated = useSessionStore((state) => state.isHydrated);
   const updateUser = useSessionStore((state) => state.updateUser);
-  const clearSession = useSessionStore((state) => state.clearSession);
+  const handleSignOut = async () => {
+    await signOut();
+    router.replace("/(auth)/login");
+  };
 
-  const isAdmin =
-    user?.role === "admin" ||
-    (user?.email && ["salman@lgu.edu.pk", "zahra@lgu.edu.pk"].includes(user.email.toLowerCase()));
-
-  // Password verification state for security
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [passwordInput, setPasswordInput] = useState("");
-  const [isVerifying, setIsVerifying] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-  const [passwordFocused, setPasswordFocused] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (Platform.OS !== "web" || typeof document === "undefined") return;
-    const style = document.createElement("style");
-    style.textContent = `
-      #admin-security-password,
-      #admin-security-password:focus,
-      #admin-security-password:focus-visible {
-        outline: none !important;
-        border: none !important;
-        box-shadow: none !important;
-      }
-    `;
-    document.head.appendChild(style);
-    return () => style.remove();
-  }, []);
+  const isAdmin = user?.role === "admin"; // UI only; every admin API call is authorised again by the server
 
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
   const [isLoading, setIsLoading] = useState(true);
@@ -113,6 +95,12 @@ export function AdminCenterScreen() {
   const [requests, setRequests] = useState<AdminRequestItem[]>([]);
   const [lostFoundItems, setLostFoundItems] = useState<AdminLostFoundItem[]>([]);
   const [tutors, setTutors] = useState<AdminTutorItem[]>([]);
+  const [tutorFilter, setTutorFilter] = useState<"all" | "warned" | "disabled">("all");
+  const isWarnedTutor = (t: AdminTutorItem) => (t.warnings ?? 0) > 0 || (t.pending_reports ?? 0) > 0;
+  const [rejectingTutorId, setRejectingTutorId] = useState<number | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [suspendingTutorId, setSuspendingTutorId] = useState<number | null>(null);
+  const [suspendReason, setSuspendReason] = useState("");
   const [sessions, setSessions] = useState<AdminSessionItem[]>([]);
   const [reviews, setReviews] = useState<AdminReviewItem[]>([]);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
@@ -124,6 +112,14 @@ export function AdminCenterScreen() {
 
   // Sub-tabs
   const [tutoringSubTab, setTutoringSubTab] = useState<"tutors" | "sessions" | "reviews">("tutors");
+
+  // Notification deep link (?tab=tutoring&sub=tutors): selected now, shown as soon as the password check passes.
+  const { tab: linkTab, sub: linkSub } = useLocalSearchParams<{ tab?: string; sub?: string }>();
+  useEffect(() => {
+    const tabs: AdminTab[] = ["overview", "broadcasts", "marketplace", "lost_found", "tutoring", "catalog", "users", "printing", "library", "rides", "reports", "audit"];
+    if (linkTab && (tabs as string[]).includes(linkTab)) setActiveTab(linkTab as AdminTab);
+    if (linkSub === "tutors" || linkSub === "sessions" || linkSub === "reviews") setTutoringSubTab(linkSub);
+  }, [linkTab, linkSub]);
   const [marketplaceSubTab, setMarketplaceSubTab] = useState<"listings" | "requests">("listings");
   const [catalogSubTab, setCatalogSubTab] = useState<"courses" | "skills" | "departments">("courses");
 
@@ -153,12 +149,16 @@ export function AdminCenterScreen() {
   const [bImage, setBImage] = useState<{ uri: string; name?: string; type?: string } | null>(null);
   const [isImagePickerOpen, setIsImagePickerOpen] = useState(false);
   const [isPostingBroadcast, setIsPostingBroadcast] = useState(false);
+  const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
+  const [brokenImageUris, setBrokenImageUris] = useState<string[]>([]); // files that no longer exist in storage
 
   function getImageUrl(imagePath: string | null | undefined) {
     if (!imagePath) return null;
     if (imagePath.startsWith("http://") || imagePath.startsWith("https://")) {
       try {
         const url = new URL(imagePath);
+        // Only re-point links that name this dev machine; signed cloud-storage URLs must be used exactly as given.
+        if (!["localhost", "127.0.0.1", "0.0.0.0"].includes(url.hostname)) return imagePath;
         const backendUrl = new URL(API_BASE_URL);
         return `${backendUrl.protocol}//${backendUrl.host}${url.pathname}${url.search}`;
       } catch {
@@ -217,31 +217,9 @@ export function AdminCenterScreen() {
     }
   }, [isAdmin]);
 
-  const handleVerifyPassword = async () => {
-    if (!passwordInput.trim()) {
-      setAuthError("Please enter your account password.");
-      return;
-    }
-
-    setIsVerifying(true);
-    setAuthError(null);
-
-    try {
-      const verified = await verifyAdminPassword(passwordInput.trim());
-      if (verified) {
-        setIsAuthenticated(true);
-        setPasswordInput("");
-        void loadData();
-      } else {
-        setAuthError("Incorrect password. Access denied.");
-      }
-    } catch (err: any) {
-      const msg = err?.response?.data?.error || "Incorrect password. Access denied.";
-      setAuthError(msg);
-    } finally {
-      setIsVerifying(false);
-    }
-  };
+  useEffect(() => {
+    if (isAdmin) void loadData();
+  }, [isAdmin, loadData]);
 
   const topOffset = Math.max(insets.top, Platform.OS === "android" ? (StatusBar.currentHeight || 28) : 20);
 
@@ -262,8 +240,8 @@ export function AdminCenterScreen() {
     return (
       <View style={[styles.container, { paddingBottom: insets.bottom }]}>
         <View style={[styles.topNav, { paddingTop: topOffset }]}>
-          <Pressable style={styles.navBackBtn} accessibilityLabel="Return to home" onPress={() => router.replace("/(app)/home")}>
-            <MaterialCommunityIcons name="arrow-left" size={20} color={appColors.onHeader} />
+          <Pressable style={styles.navBackBtn} accessibilityLabel="Sign out" onPress={() => void handleSignOut()}>
+            <MaterialCommunityIcons name="logout" size={20} color={appColors.onHeader} />
           </Pressable>
           <Text style={styles.topNavTitle}>Access Denied</Text>
           <View style={styles.navSpacer} />
@@ -272,97 +250,36 @@ export function AdminCenterScreen() {
           <MaterialCommunityIcons name="shield-lock-outline" size={64} color={appColors.danger} />
           <Text style={styles.accessDeniedTitle}>Admin Privileges Required</Text>
           <Text style={styles.accessDeniedSub}>
-            This portal is restricted to platform administrators (Salman & Zahra).
+            This portal is restricted to the platform administrator.
           </Text>
-          <Pressable style={styles.backHomeBtn} onPress={() => router.replace("/(app)/home")}>
-            <Text style={styles.backHomeBtnText}>Return to Home</Text>
+          <Pressable style={styles.backHomeBtn} onPress={() => void handleSignOut()}>
+            <Text style={styles.backHomeBtnText}>Sign out</Text>
           </Pressable>
         </View>
       </View>
     );
   }
 
-  // Security Password Gate (Required before entering Admin Center)
-  if (!isAuthenticated) {
+  // Image the user uploaded with a listing / lost-and-found post; tap to view it full size.
+  const renderUploadedImage = (path: string | null | undefined) => {
+    const uri = getImageUrl(path);
+    if (!uri || brokenImageUris.includes(uri)) return null;
     return (
-      <View style={[styles.container, { paddingBottom: insets.bottom }]}>
-        <View style={[styles.topNav, { paddingTop: topOffset }]}>
-          <Pressable style={styles.navBackBtn} accessibilityLabel="Return to home" onPress={() => router.replace("/(app)/home")}>
-            <MaterialCommunityIcons name="arrow-left" size={20} color={appColors.primary} />
-          </Pressable>
-          <Text style={styles.topNavTitle}>Security Check</Text>
-          <View style={styles.navSpacer} />
+      <Pressable style={styles.uploadedImageWrap} onPress={() => setPreviewImageUri(uri)} accessibilityLabel="View uploaded photo">
+        <Image source={{ uri }} style={styles.uploadedImage} resizeMode="cover" onError={() => setBrokenImageUris((prev) => [...prev, uri])} />
+        <View style={styles.uploadedImageHint}>
+          <MaterialCommunityIcons name="magnify-plus-outline" size={14} color={appColors.white} />
         </View>
-
-        <ScrollView contentContainerStyle={styles.lockScrollContent} keyboardShouldPersistTaps="handled">
-          <View style={styles.lockCard}>
-            <View style={styles.lockIconCircle}>
-              <MaterialCommunityIcons name="shield-key" size={38} color={appColors.gold} />
-            </View>
-
-            <Text style={styles.lockTitle}>Admin Security Check</Text>
-            <Text style={styles.lockSub}>
-              To access the Admin Center, please re-enter your password to confirm your identity ({user?.email}).
-            </Text>
-
-            {authError ? (
-              <View style={styles.errorBanner}>
-                <MaterialCommunityIcons name="alert-circle-outline" size={16} color={appColors.danger} style={{ marginRight: 6 }} />
-                <Text style={styles.errorBannerText}>{authError}</Text>
-              </View>
-            ) : null}
-
-            <View style={[styles.lockInputWrap, passwordFocused && { borderColor: appColors.primary }]}>
-              <TextInput
-                nativeID="admin-security-password"
-                accessibilityLabel="Account password"
-                style={styles.lockInput}
-                onFocus={() => setPasswordFocused(true)}
-                onBlur={() => setPasswordFocused(false)}
-                underlineColorAndroid="transparent"
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder="Enter your account password"
-                placeholderTextColor={appColors.textMuted}
-                secureTextEntry={!showPassword}
-                value={passwordInput}
-                onChangeText={(t) => {
-                  setPasswordInput(t);
-                  if (authError) setAuthError(null);
-                }}
-                onSubmitEditing={() => void handleVerifyPassword()}
-                returnKeyType="done"
-                autoFocus
-              />
-              <Pressable onPress={() => setShowPassword((prev) => !prev)} style={{ padding: 4 }}>
-                <MaterialCommunityIcons
-                  name={showPassword ? "eye-off-outline" : "eye-outline"}
-                  size={20}
-                  color={appColors.textSecondary}
-                />
-              </Pressable>
-            </View>
-
-            <Pressable
-              style={[styles.verifyBtn, isVerifying && { opacity: 0.7 }]}
-              onPress={() => void handleVerifyPassword()}
-              disabled={isVerifying}
-            >
-              {isVerifying ? (
-                <ActivityIndicator size="small" color={appColors.gold} />
-              ) : (
-                <>
-                  <MaterialCommunityIcons name="shield-check-outline" size={18} color={appColors.gold} style={{ marginRight: 6 }} />
-                  <Text style={styles.verifyBtnText}>Unlock Admin Center</Text>
-                </>
-              )}
-            </Pressable>
-
-          </View>
-        </ScrollView>
-      </View>
+      </Pressable>
     );
-  }
+  };
+
+  // KPI cards jump to the matching Admin Center tab (and sub-tab, where there is one).
+  const openTab = (tab: AdminTab, sub?: "tutors" | "sessions" | "reviews") => {
+    setActiveTab(tab);
+    setSearchQuery("");
+    if (sub) setTutoringSubTab(sub);
+  };
 
   // Action Handlers
   const handleUpdateListingStatus = async (id: number, status: string) => {
@@ -473,29 +390,68 @@ export function AdminCenterScreen() {
     ]);
   };
 
-  const handleToggleTutorActive = (id: number, currentActive: boolean) => {
-    const actionLabel = currentActive ? "Disable" : "Enable";
-    confirmAction(`${actionLabel} Tutor?`, `Are you sure you want to ${actionLabel.toLowerCase()} this tutor?`, async () => {
+  // Disable = hidden from students, upcoming sessions cancelled, tutor told why; only an admin can lift it.
+  const handleTutorDisabling = (tutor: AdminTutorItem) => {
+    if (!tutor.admin_suspended) {
+      setSuspendingTutorId(tutor.id);
+      setSuspendReason("");
+      return;
+    }
+    confirmAction("Re-enable Tutor?", "The tutor profile becomes visible again and the tutor is notified.", async () => {
       try {
-        await updateAdminTutoring("tutor", id, { is_active: !currentActive });
-        setTutors((prev) => prev.map((t) => (t.id === id ? { ...t, is_active: !currentActive } : t)));
+        await updateAdminTutoring("tutor", tutor.id, { decision: "unsuspend" });
+        setTutors((prev) => prev.map((t) => (t.id === tutor.id ? { ...t, is_active: true, admin_suspended: false, suspension_reason: "" } : t)));
       } catch {
-        Alert.alert("Error", "Failed to update tutor status");
+        Alert.alert("Error", "Failed to re-enable the tutor");
       }
-    }, actionLabel, currentActive);
+    }, "Re-enable", false);
   };
 
-  const handleToggleTutorApproval = (id: number, currentApproved: boolean) => {
-    const actionLabel = currentApproved ? "Revoke Approval" : "Approve Tutor";
-    confirmAction(`${actionLabel}?`, `Are you sure you want to ${currentApproved ? "revoke approval for" : "approve"} this tutor?`, async () => {
-      try {
-        await updateAdminTutoring("tutor", id, { is_approved: !currentApproved });
-        setTutors((prev) => prev.map((t) => (t.id === id ? { ...t, is_approved: !currentApproved } : t)));
-        fetchAdminPendingSummary().then(setPendingSummary).catch(() => {});
-      } catch {
-        Alert.alert("Error", "Failed to update tutor approval");
-      }
-    }, currentApproved ? "Revoke" : "Approve", currentApproved);
+  const confirmSuspendTutor = async (id: number) => {
+    const reason = suspendReason.trim();
+    if (!reason) {
+      Alert.alert("Reason required", "Tell the tutor why the profile is being disabled.");
+      return;
+    }
+    try {
+      await updateAdminTutoring("tutor", id, { decision: "suspend", reason });
+      setTutors((prev) => prev.map((t) => (t.id === id ? { ...t, is_active: false, admin_suspended: true, suspension_reason: reason } : t)));
+      setSuspendingTutorId(null);
+      setSuspendReason("");
+    } catch (err: any) {
+      Alert.alert("Error", err?.response?.data?.error || "Failed to disable the tutor");
+    }
+  };
+
+  const decideTutor = async (id: number, decision: "approve" | "reject", reason = "") => {
+    try {
+      await updateAdminTutoring("tutor", id, { decision, reason });
+      const approved = decision === "approve";
+      setTutors((prev) =>
+        prev.map((t) =>
+          t.id === id
+            ? { ...t, is_approved: approved, verification_status: approved ? "approved" : "rejected", rejection_reason: approved ? "" : reason }
+            : t,
+        ),
+      );
+      setRejectingTutorId(null);
+      setRejectReason("");
+      fetchAdminPendingSummary().then(setPendingSummary).catch(() => {});
+    } catch {
+      Alert.alert("Error", "Failed to save the decision");
+    }
+  };
+
+  const handleApproveTutor = (id: number) => {
+    confirmAction("Approve Tutor?", "The applicant will be notified and can start offering sessions.", () => decideTutor(id, "approve"), "Approve", false);
+  };
+
+  const handleRejectTutor = (id: number) => {
+    if (!rejectReason.trim()) {
+      Alert.alert("Reason required", "Please tell the applicant why they were rejected.");
+      return;
+    }
+    void decideTutor(id, "reject", rejectReason.trim());
   };
 
   const handleDeleteReview = (id: number) => {
@@ -731,11 +687,7 @@ export function AdminCenterScreen() {
   const isUserAdmin = (u: AdminUserItem) => Boolean(u.is_admin || u.role === "admin" || u.is_staff);
 
   const showNotice = (title: string, msg: string) => {
-    if (Platform.OS === "web") {
-      window.alert(`${title}\n\n${msg}`);
-    } else {
-      Alert.alert(title, msg);
-    }
+    Alert.alert(title, msg);
   };
 
   const handleDeleteUser = (u: AdminUserItem) => {
@@ -756,7 +708,7 @@ export function AdminCenterScreen() {
         async () => {
           try {
             await deleteAdminUser(u.id);
-            await clearSession();
+            await signOut();
             router.replace("/(auth)/login");
           } catch (err: any) {
             showNotice("Error", err?.response?.data?.error || "Failed to delete your account");
@@ -789,8 +741,8 @@ export function AdminCenterScreen() {
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
       {/* Top Navigation Bar */}
       <View style={[styles.topNav, { paddingTop: topOffset }]}>
-        <Pressable style={styles.navBackBtn} accessibilityLabel="Return to home" onPress={() => router.replace("/(app)/home")}>
-          <MaterialCommunityIcons name="arrow-left" size={20} color={appColors.primary} />
+        <Pressable style={styles.navBackBtn} accessibilityLabel="Sign out" onPress={() => void handleSignOut()}>
+          <MaterialCommunityIcons name="logout" size={20} color={appColors.primary} />
         </Pressable>
         <Text style={styles.topNavTitle}>Admin Center</Text>
         <NotificationBellButton />
@@ -808,6 +760,8 @@ export function AdminCenterScreen() {
             { key: "printing", label: "Print Center", icon: "printer" as const, badge: pendingSummary?.printing || 0 },
             { key: "library", label: "Digital Library", icon: "bookshelf" as const, badge: pendingSummary?.library || 0 },
             { key: "rides", label: "Ride Sharing", icon: "car-outline" as const, badge: pendingSummary?.rides || 0 },
+            { key: "reports", label: "Reports", icon: "flag-outline" as const, badge: pendingSummary?.reports || 0 },
+            { key: "audit", label: "Audit Log", icon: "clipboard-text-clock-outline" as const },
             { key: "catalog", label: "Academics", icon: "book-education-outline" as const },
             { key: "users", label: "Students", icon: "account-group-outline" as const },
           ].map((tab) => {
@@ -872,6 +826,10 @@ export function AdminCenterScreen() {
               }}
             />
           )}
+          {activeTab === "audit" && <AdminAuditPanel />}
+          {activeTab === "reports" && (
+            <AdminReportsPanel onChanged={() => { fetchAdminPendingSummary().then(setPendingSummary).catch(() => {}); }} />
+          )}
           {activeTab === "overview" && metrics && (
             <View style={styles.tabSection}>
               <View style={styles.welcomeBanner}>
@@ -888,47 +846,47 @@ export function AdminCenterScreen() {
 
               <Text style={styles.sectionHeaderTitle}>System Metrics & Platform Health</Text>
               <View style={styles.kpiGrid}>
-                <View style={styles.kpiCard}>
+                <Pressable style={styles.kpiCard} accessibilityRole="button" onPress={() => openTab("users")}>
                   <MaterialCommunityIcons name="account-group" size={24} color={appColors.primary} />
                   <Text style={styles.kpiValue}>{metrics.total_students}</Text>
                   <Text style={styles.kpiLabel}>Registered Students</Text>
                   <Text style={styles.kpiSub}>Roster: {metrics.total_roster}</Text>
-                </View>
+                </Pressable>
 
-                <View style={styles.kpiCard}>
+                <Pressable style={styles.kpiCard} accessibilityRole="button" onPress={() => openTab("marketplace")}>
                   <MaterialCommunityIcons name="storefront" size={24} color={appColors.icon} />
                   <Text style={styles.kpiValue}>{metrics.active_listings}</Text>
                   <Text style={styles.kpiLabel}>Active Listings</Text>
                   <Text style={styles.kpiSub}>Total: {metrics.total_listings}</Text>
-                </View>
+                </Pressable>
 
-                <View style={styles.kpiCard}>
+                <Pressable style={styles.kpiCard} accessibilityRole="button" onPress={() => openTab("lost_found")}>
                   <MaterialCommunityIcons name="map-marker-question" size={24} color={appColors.icon} />
                   <Text style={styles.kpiValue}>{metrics.open_lost_found}</Text>
                   <Text style={styles.kpiLabel}>Open Lost & Found</Text>
                   <Text style={styles.kpiSub}>Claims: {metrics.total_claims}</Text>
-                </View>
+                </Pressable>
 
-                <View style={styles.kpiCard}>
+                <Pressable style={styles.kpiCard} accessibilityRole="button" onPress={() => openTab("tutoring", "tutors")}>
                   <MaterialCommunityIcons name="school" size={24} color={appColors.icon} />
                   <Text style={styles.kpiValue}>{metrics.active_tutors}</Text>
                   <Text style={styles.kpiLabel}>Active Tutors</Text>
                   <Text style={styles.kpiSub}>Total: {metrics.total_tutors}</Text>
-                </View>
+                </Pressable>
 
-                <View style={styles.kpiCard}>
+                <Pressable style={styles.kpiCard} accessibilityRole="button" onPress={() => openTab("tutoring", "sessions")}>
                   <MaterialCommunityIcons name="calendar-check" size={24} color={appColors.icon} />
                   <Text style={styles.kpiValue}>{metrics.completed_sessions}</Text>
                   <Text style={styles.kpiLabel}>Completed Sessions</Text>
                   <Text style={styles.kpiSub}>Total: {metrics.total_sessions}</Text>
-                </View>
+                </Pressable>
 
-                <View style={styles.kpiCard}>
+                <Pressable style={styles.kpiCard} accessibilityRole="button" onPress={() => openTab("tutoring", "reviews")}>
                   <MaterialCommunityIcons name="star" size={24} color={appColors.gold} />
                   <Text style={styles.kpiValue}>{metrics.avg_rating} ★</Text>
                   <Text style={styles.kpiLabel}>Average Rating</Text>
                   <Text style={styles.kpiSub}>Reviews: {metrics.total_reviews}</Text>
-                </View>
+                </Pressable>
               </View>
             </View>
           )}
@@ -1196,6 +1154,8 @@ export function AdminCenterScreen() {
                         </Pressable>
                       </View>
 
+                      {renderUploadedImage(item.image)}
+
                       <View style={styles.cardMetaRow}>
                         <View style={styles.cardMetaPill}>
                           <MaterialCommunityIcons name="tag-outline" size={12} color={appColors.primary} style={{ marginRight: 4 }} />
@@ -1327,6 +1287,8 @@ export function AdminCenterScreen() {
                       </Pressable>
                     </View>
 
+                    {renderUploadedImage(item.primary_image)}
+
                     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
                       <MaterialCommunityIcons name="map-marker-outline" size={15} color={appColors.primary} style={{ marginTop: 1 }} />
                       <Text style={styles.cardDesc}><Text style={{ fontWeight: "700" }}>{item.location}</Text> • {item.description}</Text>
@@ -1378,8 +1340,35 @@ export function AdminCenterScreen() {
                 ))}
               </View>
 
+              {tutoringSubTab === "tutors" && (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6, marginBottom: 12 }}>
+                  {(
+                    [
+                      ["all", "All", tutors.length],
+                      ["warned", "With warnings", tutors.filter(isWarnedTutor).length],
+                      ["disabled", "Disabled", tutors.filter((t) => t.admin_suspended).length],
+                    ] as const
+                  ).map(([key, label, count]) => (
+                    <Pressable
+                      key={key}
+                      onPress={() => setTutorFilter(key)}
+                      style={[
+                        { flexGrow: 0, flexShrink: 0, flexBasis: "auto", alignItems: "center", justifyContent: "center", paddingVertical: 9, paddingHorizontal: 16, borderRadius: 999, borderWidth: 1, borderColor: appColors.border, backgroundColor: appColors.white },
+                        tutorFilter === key && { backgroundColor: appColors.primary, borderColor: appColors.primary },
+                      ]}
+                    >
+                      <Text numberOfLines={1} style={[styles.subTabBtnText, tutorFilter === key && styles.subTabBtnTextActive]}>
+                        {label} ({count})
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+
               {tutoringSubTab === "tutors" &&
-                tutors.map((tutor) => (
+                tutors
+                  .filter((t) => (tutorFilter === "warned" ? isWarnedTutor(t) : tutorFilter === "disabled" ? t.admin_suspended : true))
+                  .map((tutor) => (
                   <View key={tutor.id} style={styles.adminCard}>
                     <View style={styles.cardHeader}>
                       <View style={{ flex: 1 }}>
@@ -1387,26 +1376,54 @@ export function AdminCenterScreen() {
                         <Text style={styles.cardOwner}>
                           {tutor.department || "LGU"} • {tutor.email} {tutor.roll_no ? `(Roll #${tutor.roll_no})` : ""}
                         </Text>
+                        <WarningChip warnings={tutor.warnings} pending={tutor.pending_reports} />
                       </View>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <Pressable
-                          style={[styles.toggleActiveBtn, tutor.is_approved ? styles.toggleActiveBtnOn : { backgroundColor: "#D97706" }]}
-                          onPress={() => handleToggleTutorApproval(tutor.id, !!tutor.is_approved)}
-                        >
-                          <Text style={[styles.toggleActiveBtnText, !tutor.is_approved && { color: appColors.white }]}>
-                            {tutor.is_approved ? "Approved" : "Approve"}
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                          style={[styles.toggleActiveBtn, tutor.is_active ? styles.toggleActiveBtnOn : styles.toggleActiveBtnOff]}
-                          onPress={() => handleToggleTutorActive(tutor.id, tutor.is_active)}
-                        >
+                        {tutor.admin_suspended ? null : (
+                        <View style={[styles.toggleActiveBtn, styles.toggleActiveBtnOn]}>
                           <Text style={styles.toggleActiveBtnText}>
-                            {tutor.is_active ? "Active" : "Disabled"}
+                            {tutor.verification_status === "approved" ? "Approved" : tutor.verification_status === "rejected" ? "Rejected" : "Pending"}
+                          </Text>
+                        </View>
+                        )}
+                        {/* Disabling only applies to an approved tutor (or one that is already disabled) */}
+                        {tutor.is_approved || tutor.admin_suspended ? (
+                        <Pressable
+                          style={[styles.toggleActiveBtn, tutor.admin_suspended ? { backgroundColor: appColors.danger } : tutor.is_active ? styles.toggleActiveBtnOn : styles.toggleActiveBtnOff]}
+                          onPress={() => handleTutorDisabling(tutor)}
+                          accessibilityLabel={tutor.admin_suspended ? "Re-enable tutor" : "Disable tutor"}
+                        >
+                          <Text style={[styles.toggleActiveBtnText, tutor.admin_suspended && { color: appColors.white }]}>
+                            {tutor.admin_suspended ? "Disabled - Re-enable" : tutor.is_active ? "Active - Disable" : "Inactive - Disable"}
                           </Text>
                         </Pressable>
+                        ) : null}
                       </View>
                     </View>
+
+                    {tutor.admin_suspended && tutor.suspension_reason ? (
+                      <Text style={[styles.cardOwner, { color: appColors.danger, marginBottom: 6 }]}>Disabled: {tutor.suspension_reason}</Text>
+                    ) : null}
+                    {suspendingTutorId === tutor.id ? (
+                      <View style={{ marginBottom: 10, gap: 8 }}>
+                        <TextInput
+                          style={{ borderWidth: 1, borderColor: appColors.border, borderRadius: 8, padding: 10, color: appColors.text }}
+                          value={suspendReason}
+                          onChangeText={setSuspendReason}
+                          placeholder="Reason shown to the tutor (required)"
+                          placeholderTextColor={appColors.textMuted}
+                          multiline
+                        />
+                        <View style={{ flexDirection: "row", gap: 8 }}>
+                          <Pressable style={[styles.toggleActiveBtn, { backgroundColor: appColors.danger }]} onPress={() => void confirmSuspendTutor(tutor.id)}>
+                            <Text style={[styles.toggleActiveBtnText, { color: appColors.white }]}>Confirm disable</Text>
+                          </Pressable>
+                          <Pressable style={[styles.toggleActiveBtn, styles.toggleActiveBtnOn]} onPress={() => { setSuspendingTutorId(null); setSuspendReason(""); }}>
+                            <Text style={styles.toggleActiveBtnText}>Cancel</Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    ) : null}
 
                     <View style={styles.cardMetaRow}>
                       <View style={styles.cardMetaPill}>
@@ -1418,6 +1435,57 @@ export function AdminCenterScreen() {
                         <Text style={styles.cardMetaText}>Peer Tutor</Text>
                       </View>
                     </View>
+
+                    {tutor.headline ? <Text style={styles.cardOwner}>{tutor.headline}</Text> : null}
+                    {tutor.documents?.map((d) => (
+                      <Pressable key={d.id} style={{ flexDirection: "row", alignItems: "center", marginTop: 8 }} onPress={() => Linking.openURL(d.url)}>
+                        <MaterialCommunityIcons name="file-document-outline" size={16} color={appColors.primary} style={{ marginRight: 6 }} />
+                        <Text style={[styles.cardOwner, { color: appColors.primary }]} numberOfLines={1}>{d.title || "Certificate"}</Text>
+                      </Pressable>
+                    ))}
+                    {tutor.proof_links?.map((l) => (
+                      <Pressable key={l} style={{ flexDirection: "row", alignItems: "center", marginTop: 8 }} onPress={() => Linking.openURL(l)}>
+                        <MaterialCommunityIcons name="link-variant" size={16} color={appColors.primary} style={{ marginRight: 6 }} />
+                        <Text style={[styles.cardOwner, { color: appColors.primary }]} numberOfLines={1}>{l}</Text>
+                      </Pressable>
+                    ))}
+                    {tutor.verification_status === "rejected" && tutor.rejection_reason ? (
+                      <Text style={[styles.cardOwner, { marginTop: 8 }]}>Rejected: {tutor.rejection_reason}</Text>
+                    ) : null}
+
+                    {tutor.verification_status !== "approved" && (
+                      rejectingTutorId === tutor.id ? (
+                        <View style={{ marginTop: 10, gap: 8 }}>
+                          <TextInput
+                            style={{ borderWidth: 1, borderColor: appColors.border, borderRadius: 8, padding: 10, color: appColors.text }}
+                            value={rejectReason}
+                            onChangeText={setRejectReason}
+                            placeholder="Reason shown to the applicant"
+                            placeholderTextColor={appColors.textMuted}
+                            multiline
+                          />
+                          <View style={{ flexDirection: "row", gap: 8 }}>
+                            <Pressable style={[styles.toggleActiveBtn, { backgroundColor: appColors.danger }]} onPress={() => handleRejectTutor(tutor.id)}>
+                              <Text style={[styles.toggleActiveBtnText, { color: appColors.white }]}>Confirm reject</Text>
+                            </Pressable>
+                            <Pressable style={[styles.toggleActiveBtn, styles.toggleActiveBtnOn]} onPress={() => { setRejectingTutorId(null); setRejectReason(""); }}>
+                              <Text style={styles.toggleActiveBtnText}>Cancel</Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      ) : (
+                        <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+                          <Pressable style={[styles.toggleActiveBtn, { backgroundColor: appColors.primary }]} onPress={() => handleApproveTutor(tutor.id)}>
+                            <Text style={[styles.toggleActiveBtnText, { color: appColors.white }]}>Approve</Text>
+                          </Pressable>
+                          {tutor.verification_status !== "rejected" && (
+                            <Pressable style={[styles.toggleActiveBtn, { backgroundColor: appColors.danger }]} onPress={() => { setRejectingTutorId(tutor.id); setRejectReason(""); }}>
+                              <Text style={[styles.toggleActiveBtnText, { color: appColors.white }]}>Reject</Text>
+                            </Pressable>
+                          )}
+                        </View>
+                      )
+                    )}
                   </View>
                 ))}
 
@@ -1442,10 +1510,11 @@ export function AdminCenterScreen() {
                         {new Date(session.scheduled_at).toLocaleDateString()} • {session.duration_minutes}m ({session.meeting_mode})
                       </Text>
                     </View>
+                    {session.status === "completed" ? <RatingPair ratings={session.ratings} /> : null}
 
                     <View style={styles.statusActionRow}>
                       <Text style={styles.statusActionLabel}>Status:</Text>
-                      {["pending", "accepted", "completed", "cancelled"].map((st) => (
+                      {["pending", "accepted", "completed", "cancelled", "expired"].map((st) => (
                         <Pressable
                           key={st}
                           style={[styles.statusTogglePill, session.status === st && styles.statusTogglePillActive]}
@@ -1841,6 +1910,15 @@ export function AdminCenterScreen() {
         </View>
       </Modal>
 
+      <Modal visible={!!previewImageUri} transparent animationType="fade" onRequestClose={() => setPreviewImageUri(null)}>
+        <Pressable style={styles.lightboxBackdrop} onPress={() => setPreviewImageUri(null)}>
+          {previewImageUri ? <Image source={{ uri: previewImageUri }} style={styles.lightboxImage} resizeMode="contain" /> : null}
+          <Pressable style={styles.lightboxClose} onPress={() => setPreviewImageUri(null)} accessibilityLabel="Close photo">
+            <MaterialCommunityIcons name="close" size={22} color={appColors.white} />
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       <ImageSourceModal
         visible={isImagePickerOpen}
         onClose={() => setIsImagePickerOpen(false)}
@@ -1852,6 +1930,12 @@ export function AdminCenterScreen() {
 }
 
 const styles = StyleSheet.create({
+  uploadedImageWrap: { borderRadius: 10, overflow: "hidden", marginBottom: 10, backgroundColor: "#E5E7EB" },
+  uploadedImage: { width: "100%", height: 170 },
+  uploadedImageHint: { position: "absolute", right: 8, bottom: 8, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 12, padding: 5 },
+  lightboxBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.92)", alignItems: "center", justifyContent: "center", padding: 16 },
+  lightboxImage: { width: "100%", height: "85%" },
+  lightboxClose: { position: "absolute", top: 40, right: 20, backgroundColor: "rgba(255,255,255,0.18)", borderRadius: 20, padding: 8 },
   container: {
     flex: 1,
     backgroundColor: appColors.background,
@@ -2098,6 +2182,7 @@ const styles = StyleSheet.create({
   },
   statusActionRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 6,
     borderTopWidth: 1,

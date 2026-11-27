@@ -38,7 +38,10 @@ def active_trip(user):
         return {"type": "ondemand", "id": on_demand.id, "status": on_demand.status, "from": on_demand.pickup_label, "to": on_demand.drop_label}
 
     peer = (
-        PeerRideRequest.objects.filter(status=PeerRideRequest.Status.ACCEPTED)
+        PeerRideRequest.objects.filter(
+            status=PeerRideRequest.Status.ACCEPTED,
+            accepted_at__gte=timezone.now() - datetime.timedelta(minutes=PeerRideRequest.ACCEPTED_EXPIRE_MINUTES),
+        )
         .filter(Q(poster=user) | Q(responder=user)).select_related("poster", "responder").first()
     )
     if peer:

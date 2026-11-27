@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 from apps.library.models import LibraryProject, Note
 from apps.printing.models import PrinterProfile, PrintRating, PrintRequest
 from apps.rides.models import Ride, RideJoinRequest
-from apps.ondemand.models import OnDemandRide, RideProfile
+from apps.ondemand.models import OnDemandRide, PeerRideRequest, RideProfile
 from common.notifications import notify
 from .admin_views import IsPlatformAdmin
 
@@ -44,18 +44,21 @@ def actions_for(item):
     return ["delete"]
 
 
-def serialize_item(item, owner_field, request=None):
+def serialize_item(item, owner_field, request=None, extra=None):
     owner = getattr(item, owner_field)
     title = getattr(item, "title", None)
     details = getattr(item, "description", "") or getattr(item, "abstract", "")
     state = getattr(item, "status", "")
     if isinstance(item, RideProfile):
         title = f"{item.get_role_display()}: {owner.email}"
-        state = "approved" if item.is_approved else "pending" if item.role == "driver" else "rider"
+        state = "disabled" if item.is_suspended else "approved" if item.is_approved else "pending" if item.role == "driver" else "rider"
         details = f"{item.vehicle_make} {item.vehicle_model} · {item.plate_number}"
     elif isinstance(item, OnDemandRide):
         title = f"{item.pickup_label} → {item.drop_label}"
         details = f"Rs {item.fare} · {item.distance_km} km · Driver: {item.driver.email if item.driver else 'Unassigned'}"
+    elif isinstance(item, PeerRideRequest):
+        title = f"{item.pickup_label} → {item.drop_label}"
+        details = f"{item.get_kind_display()} · Responder: {item.responder.email if item.responder else 'None'}"
     elif isinstance(item, PrintRequest):
         title = f"Print request #{item.pk}"
         details = f"{item.copies} copies · {'Color' if item.is_color else 'Black & white'}"
@@ -66,7 +69,7 @@ def serialize_item(item, owner_field, request=None):
         details += f" · Pages: {item.page_range or 'All'}"
     elif isinstance(item, PrinterProfile):
         title = f"Printer: {owner.email}"
-        state = "approved" if item.is_approved else "pending"
+        state = "disabled" if item.is_suspended else "approved" if item.is_approved else "pending"
         details = f"{item.location_note} · Color: {item.supports_color} · Double-sided: {item.supports_double_sided}"
     elif isinstance(item, PrintRating):
         title = f"{item.score}/5 · Print #{item.request_id}"
@@ -90,8 +93,38 @@ def serialize_item(item, owner_field, request=None):
         if request is not None:
             url = request.build_absolute_uri(url)
         files.append({"name": os.path.basename(item.document.name) or "Print Document", "url": url})
-    return {"id": item.pk, "title": title, "description": details, "status": state,
+    data = {"id": item.pk, "title": title, "description": details, "status": state,
             "owner_email": owner.email, "created_at": item.created_at, "actions": actions_for(item), "files": files}
+    data.update(extra or {})
+    return data
+
+
+RATING_SOURCE = {PrintRequest: ("printing", "done"), OnDemandRide: ("ride", "completed"), Ride: ("scheduled_ride", "completed"),
+                 PeerRideRequest: ("peer_lift", "completed")}
+
+
+def page_extras(items):
+    """Per-row extras for one page: warning counts on printer/driver profiles, both ratings on finished services."""
+    from apps.reports.models import warning_counts
+    from apps.reports.ratings import ratings_map
+
+    extras = {}
+    if not items:
+        return extras
+    model = type(items[0])
+    if model in (PrinterProfile, RideProfile):
+        kind = "printer" if model is PrinterProfile else "driver"
+        warns = warning_counts(kind, [i.user_id for i in items])
+        for i in items:
+            if model is PrinterProfile or i.role == "driver":
+                extras[(model, i.pk)] = {"warnings": warns[i.user_id]["warnings"], "pending_reports": warns[i.user_id]["pending"]}
+    elif model in RATING_SOURCE:
+        source, done = RATING_SOURCE[model]
+        ids = [i.pk for i in items if i.status == done]
+        found = ratings_map(source, ids)
+        for i in items:
+            extras[(model, i.pk)] = {"ratings": found.get(i.pk, [])}
+    return extras
 
 
 class AdminModuleView(APIView):
@@ -106,7 +139,58 @@ class AdminModuleView(APIView):
             raise ValidationError({"detail": "Unknown record type."})
         return kinds[kind]
 
+    def history(self, request):
+        """Read-only merge of shared rides and on-demand rides, newest first."""
+        try:
+            page = max(int(request.query_params.get("page", 1)), 1)
+        except ValueError:
+            page = 1
+        size = 30
+        query = request.query_params.get("search", "").strip()
+        rows, total = [], 0
+        sources = (
+            (Ride, "offerer", "Shared ride", ("departure", "destination")),
+            (OnDemandRide, "rider", "On-demand", ("pickup_label", "drop_label")),
+            (PeerRideRequest, "poster", "Peer lift", ("pickup_label", "drop_label")),
+        )
+        group = request.query_params.get("group")  # scheduled rides vs real-time campus lifts
+        if group == "scheduled":
+            sources = sources[:1]
+        elif group == "realtime":
+            sources = sources[1:]
+        for model, owner, label, fields in sources:
+            qs = model.objects.select_related(owner).order_by("-created_at", "-pk")
+            if model == OnDemandRide:
+                qs = qs.select_related("driver")
+            if model == PeerRideRequest:
+                qs = qs.select_related("responder")
+            if query:
+                f = Q(**{f"{owner}__email__icontains": query})
+                for name in fields:
+                    f |= Q(**{f"{name}__icontains": query})
+                if query.isdigit():
+                    f |= Q(pk=int(query))
+                qs = qs.filter(f)
+            total += qs.count()
+            chunk = list(qs[: page * size])
+            extras = page_extras(chunk)
+            for item in chunk:
+                data = serialize_item(item, owner, request=request, extra=extras.get((model, item.pk)))
+                data.update(title=f"{label}: {data['title']}", actions=[])
+                rows.append(data)
+        rows.sort(key=lambda r: r["created_at"], reverse=True)
+        start = (page - 1) * size
+        base = request.build_absolute_uri(request.path)
+        return Response({
+            "count": total,
+            "next": f"{base}?page={page + 1}" if start + size < total else None,
+            "previous": f"{base}?page={page - 1}" if page > 1 else None,
+            "results": rows[start:start + size],
+        })
+
     def get(self, request, module):
+        if module == "rides" and request.query_params.get("kind") == "history":
+            return self.history(request)
         model, owner, title_field = self.config(request, module)
         qs = model.objects.select_related(owner).order_by("-created_at", "-pk")
         if model == RideJoinRequest:
@@ -136,7 +220,10 @@ class AdminModuleView(APIView):
         paginator = PageNumberPagination()
         paginator.page_size = 30
         page = paginator.paginate_queryset(qs, request)
-        return paginator.get_paginated_response([serialize_item(item, owner, request=request) for item in page])
+        extras = page_extras(list(page))
+        return paginator.get_paginated_response(
+            [serialize_item(item, owner, request=request, extra=extras.get((model, item.pk))) for item in page]
+        )
 
     @transaction.atomic
     def patch(self, request, module):
@@ -167,11 +254,15 @@ class AdminModuleView(APIView):
             item.is_approved = action == "approve"
             if not item.is_approved:
                 item.is_online = False
-            item.save(update_fields=["is_approved", "is_online"])
+            else:
+                item.is_suspended, item.suspension_reason = False, ""  # approving also lifts a report disabling
+            item.save(update_fields=["is_approved", "is_online", "is_suspended", "suspension_reason"])
             notify(item.user, f"Your on-demand driver approval was {'granted' if item.is_approved else 'revoked'} by an administrator.", target=item)
         elif isinstance(item, PrinterProfile):
             item.is_approved = action == "approve"
-            item.save(update_fields=["is_approved"])
+            if item.is_approved:
+                item.is_suspended, item.suspension_reason = False, ""
+            item.save(update_fields=["is_approved", "is_suspended", "suspension_reason"])
             notify(item.user, f"Your printer profile approval was {'granted' if item.is_approved else 'revoked'} by an administrator.", target=item)
         elif isinstance(item, (LibraryProject, Note)):
             item.status = action

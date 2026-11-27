@@ -19,7 +19,8 @@ import { useTutoringNotificationStore } from "../../src/features/tutoring/tutori
 import { useCampusNotificationStore } from "../../src/features/notifications/useCampusNotificationStore";
 import { RateTutorModal } from "../../src/features/tutoring/presentation/RateTutorModal";
 import CampusNotificationCenterModal from "../../src/features/notifications/presentation/CampusNotificationCenterModal";
-import CampusNotificationPopupModal from "../../src/features/notifications/presentation/CampusNotificationPopupModal";
+import NotificationToastHost from "../../src/features/notifications/presentation/NotificationToastHost";
+import { useNotificationSocket } from "../../src/features/notifications/useNotificationSocket";
 
 import { useModuleUsageStore, ModuleKey } from "../../src/core/store/useModuleUsageStore";
 
@@ -43,6 +44,8 @@ export default function AuthenticatedAppLayout() {
   const unreviewedSession = useTutoringNotificationStore((state) => state.unreviewedSession);
   const dismissUnreviewedSession = useTutoringNotificationStore((state) => state.dismissUnreviewedSession);
 
+  useNotificationSocket(); // live delivery; the polling below is only the fallback
+
   useEffect(() => {
     fetchMe()
       .then((me) => updateUser(me))
@@ -51,8 +54,12 @@ export default function AuthenticatedAppLayout() {
 
   useEffect(() => {
     if (!user) return;
+    let tick = 0;
     const pollAll = () => {
-      void fetchCampusNotifications();
+      tick += 1;
+      // With the socket up, new notifications arrive live; still resync about every 2 minutes.
+      if (!useCampusNotificationStore.getState().socketConnected || tick % 3 === 0) void fetchCampusNotifications();
+      if (user.role === "admin") return; // the admin account has no student modules to poll
       void checkForUpdates(user.id);
       void pollLostAndFoundSummary();
       void pollTutoringSummary();
@@ -79,6 +86,22 @@ export default function AuthenticatedAppLayout() {
       subscription.remove();
     };
   }, [checkForUpdates, pollLostAndFoundSummary, pollTutoringSummary, fetchCampusNotifications, user]);
+
+  if (user?.role === "admin") {
+    // Admin portal only: no sidebar, bottom bar, student modules or tutor-rating prompt.
+    return (
+      <View style={[styles.root, styles.rootColumn]}>
+        <StatusBar style="light" />
+        <View style={styles.content}>
+          <Stack screenOptions={{ headerShown: false, animation: "none" }}>
+            <Stack.Screen name="admin" />
+          </Stack>
+        </View>
+        <NotificationToastHost />
+        <CampusNotificationCenterModal />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.root, hasPermanentSidebar ? styles.rootRow : styles.rootColumn]}>
@@ -108,7 +131,7 @@ export default function AuthenticatedAppLayout() {
 
       {!hasPermanentSidebar ? <AppBottomBar /> : null}
 
-      <CampusNotificationPopupModal />
+      <NotificationToastHost />
       <CampusNotificationCenterModal />
 
       <RateTutorModal

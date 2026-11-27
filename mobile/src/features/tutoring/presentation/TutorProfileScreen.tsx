@@ -21,6 +21,7 @@ import { fetchTutor } from "../data/tutoringApi";
 import { TutorProfileSkeleton } from "../../../core/components/Skeleton";
 import { useDataStore } from "../../../core/store/DataStoreContext";
 import { BookSessionModal } from "./BookSessionModal";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 import type { TutorProfile } from "../tutoring";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
 
@@ -241,6 +242,10 @@ export function TutorProfileScreen() {
             <Text style={styles.emptyReviewText}>No reviews yet. Be the first to book and rate a session!</Text>
           )}
         </View>
+
+        {tutor && tutor.user_id !== currentUser?.id ? (
+          <ReportProfileButton kind="tutor" targetUserId={tutor.user_id} label="Report this tutor" style={{ alignSelf: "center", marginTop: 8 }} />
+        ) : null}
       </ScrollView>
 
       {/* Bottom Sticky Action Bar with Safe Area Bottom Padding */}

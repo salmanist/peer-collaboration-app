@@ -34,7 +34,10 @@ function getRegisterErrorMessage(error: unknown) {
     return detail;
   }
   if (typeof detail === "object" && detail !== null) {
-    return Object.values(detail).flat().join(" ");
+    // One error at a time: the email problem (e.g. already registered) outranks password rules.
+    const fields = detail as Record<string, unknown>;
+    const first = [fields.email, ...Object.values(fields)].flat().find((m) => typeof m === "string");
+    if (first) return first as string;
   }
 
   return "Registration failed. Please check your email and password.";

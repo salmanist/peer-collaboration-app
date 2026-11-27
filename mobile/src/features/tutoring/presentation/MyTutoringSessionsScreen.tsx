@@ -1,11 +1,12 @@
 import { cleanSampleText } from "../../../core/utils/cleanText";
 import { colors as appColors, headerGrow } from "../../../core/ui/theme";
 import { Text } from "../../../core/ui/AppText";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Linking,
   Platform,
   Pressable,
   RefreshControl,
@@ -13,7 +14,7 @@ import {
   StyleSheet,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 
@@ -21,11 +22,15 @@ import { useSessionStore } from "../../../core/auth/session";
 import { SkeletonList, TutoringSessionCardSkeleton } from "../../../core/components/Skeleton";
 import { useDataStore } from "../../../core/store/DataStoreContext";
 import {
+  fetchMyTutorProfile,
   fetchTutoringSessions,
   updateTutoringSessionStatus,
 } from "../data/tutoringApi";
 import { useTutoringNotificationStore } from "../tutoringNotifications";
 import { RateTutorModal } from "./RateTutorModal";
+import { RateStudentModal, StudentRatingBadge } from "../../reports/presentation/RateStudentModal";
+import { MeetingLinkModal } from "./MeetingLinkModal";
+import { RatingPair } from "../../reports/presentation/RatingPair";
 import type { TutoringSession } from "../tutoring";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
 import { confirmAction } from "../../../core/ui/confirmAction";
@@ -37,18 +42,36 @@ export function MyTutoringSessionsScreen() {
   const { hasActiveTutorProfile, pollSummary } = useTutoringNotificationStore();
   const { tutoringSessions: cachedSessions, setTutoringSessions } = useDataStore();
 
-  const [activeTab, setActiveTab] = useState<"learner" | "tutor" | "history">("learner");
-  const [sessions, setSessions] = useState<TutoringSession[]>(() => cachedSessions || []);
+  // A notification can deep-link to a tab, e.g. ?tab=tutor for a new request.
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const [activeTab, setActiveTab] = useState<"learner" | "tutor" | "history">(tab === "tutor" ? "tutor" : "learner");
+  useEffect(() => {
+    if (tab === "tutor" || tab === "history" || tab === "learner") setActiveTab(tab);
+  }, [tab]);
+  // The store cache can hold another account's sessions (same browser, different login): keep only mine.
+  const ownCache = (list?: TutoringSession[] | null) =>
+    (list || []).filter((s) => s.learner_id === user?.id && (s.status === "pending" || s.status === "accepted"));
+  const [sessions, setSessions] = useState<TutoringSession[]>(() => (tab === "tutor" || tab === "history" ? [] : ownCache(cachedSessions)));
   const [isLoading, setIsLoading] = useState(() => !(cachedSessions && cachedSessions.length > 0));
+  // An admin-disabled profile can only be re-enabled by an admin, so the empty state must not tell the tutor to re-enable it.
+  const [isSuspended, setIsSuspended] = useState(false);
+  const [suspensionReason, setSuspensionReason] = useState("");
+  useEffect(() => {
+    fetchMyTutorProfile().then((p) => { setIsSuspended(!!p?.admin_suspended); setSuspensionReason(p?.suspension_reason || ""); }).catch(() => {});
+  }, [hasActiveTutorProfile]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [ratingSession, setRatingSession] = useState<TutoringSession | null>(null);
+  const [linkSession, setLinkSession] = useState<{ session: TutoringSession; thenStart: boolean } | null>(null);
+  const [reviewLearnerSession, setReviewLearnerSession] = useState<TutoringSession | null>(null);
 
   const topOffset = insets.top > 0 ? insets.top : (Platform.OS === "android" ? (StatusBar.currentHeight || 0) : 0);
+
+  const tabRef = useRef(activeTab);
+  tabRef.current = activeTab;
 
   const loadSessions = useCallback(
     async (refresh = false) => {
       if (refresh) setIsRefreshing(true);
-      else if (!sessions.length) setIsLoading(true);
 
       try {
         if (activeTab === "tutor" && !hasActiveTutorProfile) {
@@ -64,12 +87,15 @@ export function MyTutoringSessionsScreen() {
         }
 
         const data = await fetchTutoringSessions(params);
+        if (tabRef.current !== activeTab) return;
         let list = data.results || [];
         if (activeTab === "learner") {
           setTutoringSessions(list);
         }
         if (activeTab === "history") {
-          list = list.filter((s) => s.status === "completed" || s.status === "cancelled" || s.status === "declined");
+          list = list.filter((s) => s.status === "completed" || s.status === "cancelled" || s.status === "declined" || s.status === "expired");
+          // Newest first.
+          list = [...list].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
         } else {
           list = list.filter((s) => s.status === "pending" || s.status === "accepted");
         }
@@ -81,20 +107,29 @@ export function MyTutoringSessionsScreen() {
         setIsRefreshing(false);
       }
     },
-    [activeTab, hasActiveTutorProfile, sessions.length, setTutoringSessions],
+    [activeTab, hasActiveTutorProfile, setTutoringSessions],
   );
 
+  // Tab change only: show my cached bookings (or nothing) at once instead of the previous tab's rows.
   useEffect(() => {
     if (activeTab === "learner" && cachedSessions && cachedSessions.length > 0) {
-      const activeList = cachedSessions.filter((s) => s.status === "pending" || s.status === "accepted");
-      setSessions(activeList);
+      setSessions(ownCache(cachedSessions));
       setIsLoading(false);
-      pollSummary();
-      return;
+    } else {
+      setSessions([]);
+      setIsLoading(true);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
+
+  // Fetch on tab change and again if the tutor profile status arrives later. Never clears the list.
+  useEffect(() => {
     loadSessions();
+  }, [loadSessions]);
+
+  useEffect(() => {
     pollSummary();
-  }, [activeTab, loadSessions, pollSummary]);
+  }, [pollSummary]);
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -106,7 +141,7 @@ export function MyTutoringSessionsScreen() {
 
   const handleStatusChange = async (
     sessionId: number,
-    newStatus: "accepted" | "declined" | "cancelled" | "completed",
+    newStatus: "accepted" | "declined" | "cancelled" | "completed" | "started",
     sessionItem?: TutoringSession,
   ) => {
     try {
@@ -124,14 +159,18 @@ export function MyTutoringSessionsScreen() {
           // Trigger bottom sheet review popup immediately for student
           setRatingSession(updated || sessionItem || null);
         } else {
-          Alert.alert("Session Completed", "Great job! The tutoring session is now marked completed.");
+          // Tutor gets the same automatic review prompt for the learner
+          setReviewLearnerSession(updated || sessionItem || null);
         }
+      } else if (newStatus === "started") {
+        Alert.alert("Session started", "The other participant has been notified. You can mark it completed when you finish.");
       } else {
         Alert.alert("Success", `Session marked as ${newStatus}.`);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error updating session:", err);
-      Alert.alert("Error", "Could not update session status. Please try again.");
+      // The server explains rule violations (too early to start, not started yet, already answered...).
+      Alert.alert("Couldn't update the session", err?.response?.data?.detail || "Please try again.");
     }
   };
 
@@ -266,7 +305,9 @@ export function MyTutoringSessionsScreen() {
                   ? "No active bookings"
                   : activeTab === "tutor"
                   ? !hasActiveTutorProfile
-                    ? "Tutor Profile Disabled"
+                    ? isSuspended
+                      ? "Profile not active"
+                      : "Tutor Profile Disabled"
                     : "No incoming requests"
                   : "No completed sessions yet"}
               </Text>
@@ -275,7 +316,9 @@ export function MyTutoringSessionsScreen() {
                   ? "Browse the tutor feed to find a peer tutor and book a session!"
                   : activeTab === "tutor"
                   ? !hasActiveTutorProfile
-                    ? "You have disabled your tutor profile. Enable it in Profile Setup whenever you want to accept student requests."
+                    ? isSuspended
+                      ? `Your tutor profile is not active.${suspensionReason ? ` Reason: ${suspensionReason}` : ""}`
+                      : "You have disabled your tutor profile. Enable it in Profile Setup whenever you want to accept student requests."
                     : "Make sure your tutor profile is active so other students can request sessions."
                   : "Completed sessions and reviews will appear here."}
               </Text>
@@ -337,7 +380,7 @@ export function MyTutoringSessionsScreen() {
                           : styles.statusTextDeclined,
                       ]}
                     >
-                      {item.status.toUpperCase()}
+                      {item.status === "accepted" && item.started_at ? "IN PROGRESS" : item.status.toUpperCase()}
                     </Text>
                   </View>
                 </View>
@@ -356,7 +399,21 @@ export function MyTutoringSessionsScreen() {
                   <Text style={styles.locationLabel}>
                     {item.meeting_mode === "on_campus" ? "📍 Location:" : "🔗 Platform/Link:"}
                   </Text>
-                  <Text style={styles.locationVal}>{item.location_or_link}</Text>
+                  <Text style={styles.locationVal}>
+                    {item.meeting_mode === "online" ? item.meeting_link || "No meeting link yet" : item.location_or_link}
+                  </Text>
+                  {item.meeting_mode === "online" && item.meeting_link ? (
+                    <Pressable onPress={() => void Linking.openURL(item.meeting_link!)} hitSlop={6}>
+                      <Text style={[styles.locationVal, { color: appColors.primary, fontWeight: "700" }]}>Join meeting</Text>
+                    </Pressable>
+                  ) : null}
+                  {item.meeting_mode === "online" && item.status === "accepted" && !item.started_at ? (
+                    <Pressable onPress={() => setLinkSession({ session: item, thenStart: false })} hitSlop={6}>
+                      <Text style={[styles.locationVal, { color: appColors.primary, fontWeight: "700" }]}>
+                        {item.meeting_link ? "Change link" : "Add meeting link"}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                 </View>
 
                 {/* Notes */}
@@ -367,36 +424,16 @@ export function MyTutoringSessionsScreen() {
                   </View>
                 ) : null}
 
-                {/* Review if already reviewed */}
-                {item.review ? (
-                  <View style={styles.reviewSnippet}>
-                    <View style={styles.reviewSnippetHeader}>
-                      <View style={styles.reviewLeftGroup}>
-                        <View style={styles.reviewStarsRow}>
-                          {[1, 2, 3, 4, 5].map((star) => (
-                            <MaterialCommunityIcons
-                              key={star}
-                              name={star <= item.review!.rating ? "star" : "star-outline"}
-                              size={15}
-                              color={appColors.gold}
-                              style={{ marginRight: 2 }}
-                            />
-                          ))}
-                        </View>
-                        <Text style={styles.reviewScoreText}>
-                          {Number(item.review.rating).toFixed(1)}
-                        </Text>
-                      </View>
-                      <View style={styles.reviewBadgeTag}>
-                        <MaterialCommunityIcons name="star-check-outline" size={13} color={appColors.amber700} style={{ marginRight: 4 }} />
-                        <Text style={styles.reviewBadgeText}>Session Rating</Text>
-                      </View>
-                    </View>
-                    {item.review.comment ? (
-                      <Text style={styles.reviewComment}>"{item.review.comment}"</Text>
-                    ) : null}
+                {/* How other providers rated this learner (tutor view of a request) */}
+                {!isLearner && item.status === "pending" ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8 }}>
+                    <Text style={styles.partnerText}>Learner rating:</Text>
+                    <StudentRatingBadge rating={item.learner_rating} />
                   </View>
                 ) : null}
+
+                {/* Both sides' ratings, labelled by role (tutor / learner) */}
+                {item.status === "completed" ? <RatingPair ratings={item.ratings} /> : null}
 
                 {/* Action Buttons */}
                 <View style={styles.cardActions}>
@@ -437,8 +474,8 @@ export function MyTutoringSessionsScreen() {
                     </View>
                   )}
 
-                  {/* Student actions for pending sessions: Cancel */}
-                  {isLearner && item.status === "pending" && (
+                  {/* Student can cancel until the tutor starts the session (pending or accepted) */}
+                  {isLearner && (item.status === "pending" || (item.status === "accepted" && !item.started_at)) && (
                     <Pressable
                       style={styles.cancelBtn}
                       onPress={() => handleStatusChange(item.id, "cancelled")}
@@ -447,8 +484,35 @@ export function MyTutoringSessionsScreen() {
                     </Pressable>
                   )}
 
-                  {/* Complete session button */}
-                  {item.status === "accepted" && (
+                  {/* Start session (tutor or learner): opens 15 minutes before the scheduled time */}
+                  {item.status === "accepted" && !item.started_at && (() => {
+                    const opensAt = new Date(item.scheduled_at).getTime() - 15 * 60 * 1000;
+                    const canStart = Date.now() >= opensAt;
+                    return (
+                      <View style={{ alignItems: "flex-start", gap: 4 }}>
+                        <Pressable
+                          style={[styles.completeBtn, { backgroundColor: appColors.success, borderColor: appColors.success }, !canStart && { opacity: 0.45 }]}
+                          disabled={!canStart}
+                          onPress={() =>
+                            item.meeting_mode === "online" && !item.meeting_link
+                              ? setLinkSession({ session: item, thenStart: true })
+                              : confirmAction("Start session?", "The other participant will be notified that the session has started.", () => handleStatusChange(item.id, "started", item), "Start")
+                          }
+                        >
+                          <View style={{ flexDirection: "row", alignItems: "center" }}>
+                            <MaterialCommunityIcons name="play-circle-outline" size={15} color={appColors.white} style={{ marginRight: 4 }} />
+                            <Text style={[styles.completeBtnText, { color: appColors.white }]}>Start Session</Text>
+                          </View>
+                        </Pressable>
+                        {!canStart ? (
+                          <Text style={styles.metaItem}>You can start 15 minutes before {formatSessionTime(item.scheduled_at)}.</Text>
+                        ) : null}
+                      </View>
+                    );
+                  })()}
+
+                  {/* Complete session button: only once the session was started */}
+                  {item.status === "accepted" && item.started_at ? (
                     <Pressable
                       style={styles.completeBtn}
                       onPress={() => handleStatusChange(item.id, "completed", item)}
@@ -456,6 +520,16 @@ export function MyTutoringSessionsScreen() {
                       <View style={{ flexDirection: "row", alignItems: "center" }}>
                         <MaterialCommunityIcons name="check-circle-outline" size={15} color={appColors.white} style={{ marginRight: 4 }} />
                         <Text style={styles.completeBtnText}>Mark Completed</Text>
+                      </View>
+                    </Pressable>
+                  ) : null}
+
+                  {/* Tutor reviews / reports the learner after a completed session */}
+                  {!isLearner && item.status === "completed" && !item.ratings?.some((r) => r.label.toLowerCase().includes("tutor")) && (
+                    <Pressable style={styles.rateBtn} onPress={() => setReviewLearnerSession(item)}>
+                      <View style={{ flexDirection: "row", alignItems: "center" }}>
+                        <MaterialCommunityIcons name="account-star-outline" size={15} color={appColors.icon} style={{ marginRight: 4 }} />
+                        <Text style={styles.rateBtnText}>Rate Learner</Text>
                       </View>
                     </Pressable>
                   )}
@@ -476,6 +550,33 @@ export function MyTutoringSessionsScreen() {
               </View>
             );
           }}
+        />
+      )}
+
+      {linkSession && (
+        <MeetingLinkModal
+          session={linkSession.session}
+          onClose={() => setLinkSession(null)}
+          onSaved={(updated) => {
+            const startNow = linkSession.thenStart;
+            setLinkSession(null);
+            void loadSessions(true);
+            if (startNow) void handleStatusChange(updated.id, "started", updated);
+          }}
+        />
+      )}
+
+      {reviewLearnerSession && (
+        <RateStudentModal
+          visible
+          onClose={() => {
+            setReviewLearnerSession(null);
+            void loadSessions(true);
+          }}
+          studentId={reviewLearnerSession.learner_id}
+          studentName={reviewLearnerSession.learner_name}
+          source="tutoring"
+          sourceId={reviewLearnerSession.id}
         />
       )}
 
@@ -753,18 +854,24 @@ const styles = StyleSheet.create({
   },
   cardActions: {
     flexDirection: "row",
-    gap: 8,
+    flexWrap: "wrap",
+    gap: 10,
     marginTop: 12,
+    alignItems: "center",
     borderTopWidth: 1,
     borderTopColor: appColors.border,
-    paddingTop: 10,
+    paddingTop: 12,
   },
   chatBtn: {
     flex: 1,
+    minWidth: 120,
     backgroundColor: appColors.primary,
+    minHeight: 40,
     paddingVertical: 10,
+    paddingHorizontal: 14,
     borderRadius: 8,
     alignItems: "center",
+    justifyContent: "center",
   },
   chatBtnText: {
     color: appColors.gold,
@@ -779,9 +886,12 @@ const styles = StyleSheet.create({
   acceptBtn: {
     flex: 1,
     backgroundColor: appColors.primary,
+    minHeight: 40,
     paddingVertical: 10,
+    paddingHorizontal: 14,
     borderRadius: 8,
     alignItems: "center",
+    justifyContent: "center",
   },
   acceptBtnText: {
     color: appColors.gold,
@@ -789,11 +899,13 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   declineBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 8,
     backgroundColor: appColors.dangerBg,
+    minHeight: 40,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 8,
     alignItems: "center",
+    justifyContent: "center",
   },
   declineBtnText: {
     color: appColors.red700,
@@ -801,37 +913,45 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   cancelBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
     backgroundColor: appColors.border,
+    minHeight: 40,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 8,
     alignItems: "center",
+    justifyContent: "center",
   },
   cancelBtnText: {
     color: appColors.textSecondary,
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "700",
   },
   completeBtn: {
     backgroundColor: appColors.surfaceMuted,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: "center",
     borderWidth: 1,
     borderColor: appColors.border,
+    minHeight: 40,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
   },
   completeBtnText: {
     color: appColors.primary,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "700",
   },
   rateBtn: {
     flex: 1,
+    minWidth: 120,
     backgroundColor: appColors.gold,
+    minHeight: 40,
     paddingVertical: 10,
+    paddingHorizontal: 14,
     borderRadius: 8,
     alignItems: "center",
+    justifyContent: "center",
   },
   rateBtnText: {
     color: appColors.black,

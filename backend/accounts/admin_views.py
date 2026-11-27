@@ -1,7 +1,9 @@
 from django.db.models import Avg, Count
+from django.utils import timezone
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.pagination import PageNumberPagination
 
 from accounts.models import StudentRoster, User
 from common.models import Department
@@ -16,23 +18,28 @@ from apps.peer_tutoring.models import (
 )
 from apps.resource_sharing.models import PublicResourceRequest, ResourceInterestRequest, ResourceListing
 
+from .audit import audit
+
 
 def is_platform_admin_user(user):
-    return bool(
-        user
-        and (
-            user.role == User.Role.ADMIN
-            or user.is_staff
-            or user.is_superuser
-            or (user.email and user.email.lower() in User.ADMIN_EMAILS)
-        )
-    )
+    """Admin is the DB role only (see User.is_admin); no email, staff or superuser shortcuts."""
+    return bool(user and getattr(user, "is_authenticated", False) and getattr(user, "is_admin", False))
+
+
+AUDIT_BODY_KEYS = ("id", "type", "target", "kind", "action", "decision")  # identifiers only, never values like passwords
 
 
 class IsPlatformAdmin(permissions.BasePermission):
-    """Allows access only to platform administrators."""
+    """Allows access only to platform administrators; every state-changing call is audit-logged."""
+
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated and is_platform_admin_user(request.user))
+        allowed = bool(request.user and request.user.is_authenticated and is_platform_admin_user(request.user))
+        if allowed and request.method in ("POST", "PATCH", "PUT", "DELETE"):
+            body = request.data if hasattr(request.data, "get") else {}
+            meta = {f"req_{k}": body.get(k) for k in AUDIT_BODY_KEYS if isinstance(body.get(k), (str, int))}
+            meta.update({f"req_{k}": v for k, v in request.query_params.items() if k in AUDIT_BODY_KEYS})
+            audit(request, f"admin_{request.method.lower()}", path=request.path, **meta)
+        return allowed
 
 
 class AdminPendingSummaryView(APIView):
@@ -51,11 +58,15 @@ class AdminPendingSummaryView(APIView):
         printing = printing_printers
         rides_profiles = RideProfile.objects.filter(role=RideProfile.Role.DRIVER, is_approved=False).count()
         rides = rides_profiles
-        tutoring_tutors = TutorProfile.objects.filter(is_approved=False).count()
+        tutoring_tutors = TutorProfile.objects.filter(verification_status="pending").count()
         tutoring = tutoring_tutors
-        total = library + printing + rides + tutoring
+        from apps.reports.models import ProfileReport
+
+        reports = ProfileReport.objects.filter(status=ProfileReport.Status.PENDING).count()
+        total = library + printing + rides + tutoring + reports
         return Response({
             "total": total,
+            "reports": reports,
             "library": library,
             "library_projects": library_projects,
             "library_notes": library_notes,
@@ -68,26 +79,69 @@ class AdminPendingSummaryView(APIView):
         })
 
 
-class AdminVerifyPasswordView(APIView):
-    """Verifies admin password before granting access to sensitive admin operations."""
+class AdminReportsView(APIView):
+    """Review queue for student reports against tutor / printer / driver profiles."""
+
     permission_classes = [IsPlatformAdmin]
 
-    def post(self, request):
-        password = request.data.get("password")
-        if not password:
-            return Response({"error": "Password is required"}, status=status.HTTP_400_BAD_REQUEST)
+    def get(self, request):
+        from apps.reports.models import ProfileReport
 
-        if not request.user.check_password(password):
-            return Response({"error": "Incorrect password. Access denied."}, status=status.HTTP_401_UNAUTHORIZED)
+        wanted = request.query_params.get("status", "pending")
+        qs = ProfileReport.objects.select_related("reporter", "target_user").prefetch_related("evidence")
+        if wanted != "all":
+            qs = qs.filter(status=wanted)
+        items = []
+        for r in qs[:100]:
+            strikes = ProfileReport.objects.filter(
+                target_user=r.target_user, kind=r.kind, status=ProfileReport.Status.UPHELD, counted=True
+            ).count()
+            items.append({
+                "id": r.id,
+                "kind": r.kind,
+                "source": r.source,
+                "reason": r.get_reason_display(),
+                "description": r.description,
+                "status": r.status,
+                "admin_note": r.admin_note,
+                "created_at": r.created_at.isoformat(),
+                "reporter_name": r.reporter.full_name if r.reporter else "Deleted user",
+                "reporter_email": r.reporter.email if r.reporter else "",
+                "target_name": r.target_user.full_name,
+                "target_email": r.target_user.email,
+                "target_strikes": strikes,
+                "evidence": [
+                    {"id": e.id, "title": e.title, "url": request.build_absolute_uri(e.file.url) if e.file.url.startswith("/") else e.file.url}
+                    for e in r.evidence.all()
+                ],
+            })
+        return Response({"results": items})
 
-        return Response({"message": "Admin security verification successful", "verified": True})
+    def patch(self, request):
+        from apps.reports.models import ProfileReport
+        from apps.reports.services import decide_report
+
+        action = request.data.get("action")
+        note = (request.data.get("note") or "").strip()
+        if action not in ("uphold", "dismiss"):
+            return Response({"error": "Invalid action"}, status=status.HTTP_400_BAD_REQUEST)
+        if not note:
+            return Response({"error": "A note is required"}, status=status.HTTP_400_BAD_REQUEST)
+        report = ProfileReport.objects.select_related("reporter", "target_user").filter(id=request.data.get("id")).first()
+        if report is None:
+            return Response({"error": "Report not found"}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            result = decide_report(report, action, note, request.user)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"message": "Decision saved", "result": result})
 
 
 class AdminOverviewView(APIView):
     permission_classes = [IsPlatformAdmin]
 
     def get(self, request):
-        total_students = User.objects.count()
+        total_students = User.objects.filter(role=User.Role.STUDENT).count()
         total_roster = StudentRoster.objects.count()
         
         # Marketplace stats
@@ -285,13 +339,20 @@ class AdminTutoringView(APIView):
     permission_classes = [IsPlatformAdmin]
 
     def get(self, request):
-        tutors = TutorProfile.objects.select_related("user").order_by("-average_rating")
+        tutors = TutorProfile.objects.select_related("user").prefetch_related("documents").order_by("-average_rating")
         sessions = TutoringSession.objects.select_related("tutor", "learner").order_by("-scheduled_at")
         reviews = SessionReview.objects.select_related("reviewer", "tutor", "session").order_by("-created_at")
 
+        from apps.reports.models import warning_counts
+        from apps.reports.ratings import ratings_map
+
+        tutors = list(tutors)
+        warns = warning_counts("tutor", [t.user_id for t in tutors])
         tutors_data = []
         for t in tutors:
             tutors_data.append({
+                "warnings": warns[t.user_id]["warnings"],
+                "pending_reports": warns[t.user_id]["pending"],
                 "id": t.id,
                 "user_id": t.user_id,
                 "email": t.user.email,
@@ -304,11 +365,25 @@ class AdminTutoringView(APIView):
                 "rating_count": t.total_reviews,
                 "is_active": t.is_active,
                 "is_approved": t.is_approved,
+                "verification_status": t.verification_status,
+                "admin_suspended": t.admin_suspended,
+                "suspension_reason": t.suspension_reason,
+                "rejection_reason": t.rejection_reason,
+                "headline": t.headline,
+                "bio": t.bio,
+                "proof_links": t.proof_links,
+                "documents": [
+                    {"id": d.id, "title": d.title, "url": request.build_absolute_uri(d.file.url) if d.file.url.startswith("/") else d.file.url}
+                    for d in t.documents.all()
+                ],
             })
 
+        sessions = list(sessions)
+        session_ratings = ratings_map("tutoring", [s.id for s in sessions if s.status == "completed"])
         sessions_data = []
         for s in sessions:
             sessions_data.append({
+                "ratings": session_ratings.get(s.id, []),
                 "id": s.id,
                 "subject": s.subject_or_skill,
                 "tutor_name": s.tutor.full_name,
@@ -352,10 +427,63 @@ class AdminTutoringView(APIView):
             except TutorProfile.DoesNotExist:
                 return Response({"error": "Tutor profile not found"}, status=status.HTTP_404_NOT_FOUND)
 
+            decision = request.data.get("decision")
+            if decision in ("approve", "reject"):
+                reason = (request.data.get("reason") or "").strip()
+                if decision == "reject" and not reason:
+                    return Response({"error": "A rejection reason is required"}, status=status.HTTP_400_BAD_REQUEST)
+                approved = decision == "approve"
+                tutor.verification_status = "approved" if approved else "rejected"
+                tutor.is_approved = approved
+                tutor.rejection_reason = "" if approved else reason
+                tutor.reviewed_by = request.user
+                tutor.reviewed_at = timezone.now()
+                tutor.save()
+                notify(
+                    tutor.user,
+                    "Your tutor application was approved. You can now offer sessions."
+                    if approved
+                    else f"Your tutor application was rejected: {reason} You can update your proof and reapply.",
+                    target=tutor,
+                )
+                return Response({"message": "Decision saved", "id": tutor.id, "verification_status": tutor.verification_status, "is_approved": tutor.is_approved})
+
+            if decision in ("suspend", "unsuspend"):
+                from apps.peer_tutoring.cleanup import cancel_upcoming_tutor_sessions
+                from apps.notifications.models import create_user_notification
+
+                if decision == "suspend":
+                    if not tutor.is_approved:
+                        return Response({"error": "Only an approved tutor can be disabled"}, status=status.HTTP_400_BAD_REQUEST)
+                    reason = (request.data.get("reason") or "").strip()
+                    if not reason:
+                        return Response({"error": "A reason is required to disable a tutor"}, status=status.HTTP_400_BAD_REQUEST)
+                    tutor.is_active, tutor.admin_suspended = False, True
+                    tutor.suspension_reason, tutor.suspended_at = reason, timezone.now()
+                    tutor.save()
+                    cancel_upcoming_tutor_sessions(tutor.user, "their tutor profile was disabled")
+                    title, message = "Your tutor profile was disabled", f"An administrator disabled your tutor profile: {reason}"
+                else:
+                    tutor.is_active, tutor.admin_suspended = True, False
+                    tutor.suspension_reason, tutor.suspended_at = "", None
+                    tutor.suspension_lifted_at = timezone.now()
+                    tutor.save()
+                    title, message = "Your tutor profile is active again", "An administrator re-enabled your tutor profile."
+                create_user_notification(
+                    recipient=tutor.user, title=title, message=message, priority="high",
+                    sender=request.user, category="general", action_url="/(app)/tutoring/setup",
+                    requires_ack=(decision == "suspend"),
+                )
+                return Response({"message": "Tutor updated successfully", "id": tutor.id, "is_active": tutor.is_active,
+                                 "admin_suspended": tutor.admin_suspended, "suspension_reason": tutor.suspension_reason})
+
             if "is_active" in request.data:
+                if tutor.admin_suspended:
+                    return Response({"error": "This tutor is disabled. Use Re-enable to enable it again."}, status=status.HTTP_400_BAD_REQUEST)
                 tutor.is_active = bool(request.data["is_active"])
             if "is_approved" in request.data:
                 tutor.is_approved = bool(request.data["is_approved"])
+                tutor.verification_status = "approved" if tutor.is_approved else "pending"
                 notify(
                     tutor.user,
                     f"Your peer tutor profile approval was {'granted' if tutor.is_approved else 'revoked'} by an administrator.",
@@ -375,6 +503,8 @@ class AdminTutoringView(APIView):
                 return Response({"error": "Session not found"}, status=status.HTTP_404_NOT_FOUND)
 
             if "status" in request.data:
+                if request.data["status"] not in TutoringSession.Status.values:
+                    return Response({"error": "Invalid session status"}, status=status.HTTP_400_BAD_REQUEST)
                 session.status = request.data["status"]
                 session.save()
             return Response({"message": "Session status updated", "id": session.id, "status": session.status})
@@ -413,7 +543,7 @@ class AdminUsersView(APIView):
     permission_classes = [IsPlatformAdmin]
 
     def get(self, request):
-        users = User.objects.order_by("-created_at")
+        users = User.objects.filter(role=User.Role.STUDENT).order_by("-created_at")
         users_data = []
         for u in users:
             users_data.append({
@@ -442,10 +572,16 @@ class AdminUsersView(APIView):
         except User.DoesNotExist:
             return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
 
+        if "role" in request.data:
+            return Response({"error": "Roles cannot be changed from the app."}, status=status.HTTP_403_FORBIDDEN)
+        if target_user.role == User.Role.ADMIN:
+            return Response({"error": "Administrator accounts cannot be edited here."}, status=status.HTTP_403_FORBIDDEN)
+
+        changes = sorted(k for k in ("is_active", "is_email_verified", "new_password") if k in request.data)
         if "is_active" in request.data:
             target_user.is_active = bool(request.data["is_active"])
-        if "role" in request.data:
-            target_user.role = request.data["role"]
+            if target_user.is_active:
+                target_user.disabled_reason = ""  # re-enabled: login works again
         if "is_email_verified" in request.data:
             target_user.is_email_verified = bool(request.data["is_email_verified"])
         if "new_password" in request.data:
@@ -453,8 +589,12 @@ class AdminUsersView(APIView):
             if len(new_pw) < 8:
                 return Response({"error": "Password must be at least 8 characters long"}, status=status.HTTP_400_BAD_REQUEST)
             target_user.set_password(new_pw)
+            target_user.session_version += 1
 
+        if "is_active" in request.data and not target_user.is_active:
+            target_user.session_version += 1
         target_user.save()
+        audit(request, "user_updated", target=target_user, fields=changes)
         return Response({
             "message": "User updated successfully",
             "id": target_user.id,
@@ -472,17 +612,10 @@ class AdminUsersView(APIView):
         except User.DoesNotExist:
             return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        if target_user.id != request.user.id and is_platform_admin_user(target_user):
-            return Response({"error": "You cannot delete another administrator's account."}, status=status.HTTP_403_FORBIDDEN)
+        if target_user.role == User.Role.ADMIN:
+            return Response({"error": "The administrator account cannot be deleted here."}, status=status.HTTP_403_FORBIDDEN)
 
-        if target_user.id == request.user.id:
-            has_other_admin = any(is_platform_admin_user(u) for u in User.objects.exclude(id=target_user.id))
-            if not has_other_admin:
-                return Response(
-                    {"error": "You cannot delete your account because you are the only admin."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
+        audit(request, "user_deleted", target=target_user, email=target_user.email)
         target_user.delete()
         return Response({"message": "User account deleted successfully"})
 
@@ -644,3 +777,33 @@ class AdminCatalogView(APIView):
 
         return Response({"error": "Invalid catalog type"}, status=status.HTTP_400_BAD_REQUEST)
 
+
+
+class AdminAuditLogView(APIView):
+    """Read-only audit trail; there is intentionally no write/delete endpoint."""
+
+    permission_classes = [IsPlatformAdmin]
+
+    def get(self, request):
+        from .models import AuditLog
+
+        qs = AuditLog.objects.all()
+        action = request.query_params.get("action", "").strip()
+        if action:
+            qs = qs.filter(action__icontains=action)
+        paginator = PageNumberPagination()
+        paginator.page_size = 30
+        page = paginator.paginate_queryset(qs, request)
+        rows = [
+            {
+                "id": e.id,
+                "action": e.action,
+                "actor_email": e.actor_email,
+                "target": f"{e.target_type} #{e.target_id}" if e.target_type else "",
+                "ip_address": e.ip_address,
+                "metadata": e.metadata,
+                "created_at": e.created_at.isoformat(),
+            }
+            for e in page
+        ]
+        return paginator.get_paginated_response(rows)

@@ -241,10 +241,12 @@ export default function OnDemandSettingsScreen() {
               <View style={styles.statusHeaderRow}>
                 <View>
                   <Text style={styles.statusTitle}>
-                    {profile.is_approved ? "Approved Campus Driver" : "Application Pending Review"}
+                    {profile.is_suspended ? "Driver Profile Disabled" : profile.is_approved ? "Approved Campus Driver" : "Application Pending Review"}
                   </Text>
                   <Text style={styles.statusSubtitle}>
-                    {profile.is_approved
+                    {profile.is_suspended
+                      ? `Reason: ${profile.suspension_reason || "disabled"} Only an administrator can re-enable it.`
+                      : profile.is_approved
                       ? "You can go online and accept peer ride requests."
                       : "An admin is reviewing your vehicle details. You can still request rides."}
                   </Text>
@@ -262,7 +264,7 @@ export default function OnDemandSettingsScreen() {
                       profile.is_approved ? styles.statusBadgeTextSuccess : styles.statusBadgeTextWarning,
                     ]}
                   >
-                    {profile.is_approved ? "Approved" : "Under Review"}
+                    {profile.is_suspended ? "Disabled" : profile.is_approved ? "Approved" : "Under Review"}
                   </Text>
                 </View>
               </View>
@@ -302,7 +304,8 @@ export default function OnDemandSettingsScreen() {
               )}
             </View>
 
-            {/* Withdrawal / Exit Section */}
+            {/* Withdrawal / Exit Section (not while disabled: only an admin can lift that) */}
+            {!profile.is_suspended && (
             <View style={styles.card}>
               <Text style={styles.cardSectionHeading}>Driver Settings</Text>
               {!isConfirmingStop ? (
@@ -351,6 +354,7 @@ export default function OnDemandSettingsScreen() {
                 </View>
               )}
             </View>
+            )}
           </View>
         )}
       </ScrollView>

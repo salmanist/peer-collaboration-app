@@ -1,3 +1,6 @@
+import { WarningChip } from "./WarningChip";
+import { RatingPair } from "../../reports/presentation/RatingPair";
+import type { RatingEntry } from "../../reports/data/reportsApi";
 import { colors as appColors } from "../../../core/ui/theme";
 import { LoadingSkeleton } from "../../../core/components/LoadingSkeleton";
 import { useCallback, useEffect, useState } from "react";
@@ -8,18 +11,19 @@ import { apiClient } from "../../../core/network/apiClient";
 
 export type ManagedModule = "library" | "printing" | "rides";
 type RecordFile = { name: string; url: string };
-type RecordItem = { id: number; title: string; description: string; owner_email: string; status: string; actions: string[]; files?: RecordFile[] };
+type RecordItem = { warnings?: number; pending_reports?: number; ratings?: RatingEntry[]; id: number; title: string; description: string; owner_email: string; status: string; actions: string[]; files?: RecordFile[] };
 type Result = { count: number; next: string | null; previous: string | null; results: RecordItem[] };
 const sections = {
   library: [{ key: "projects", label: "Projects" }, { key: "notes", label: "Notes" }],
   printing: [{ key: "requests", label: "Print Requests" }, { key: "printers", label: "Printers" }, { key: "ratings", label: "Ratings" }],
-  rides: [{ key: "rides", label: "Shared Rides" }, { key: "requests", label: "Join Requests" }, { key: "on_demand", label: "On-demand Rides" }, { key: "profiles", label: "Driver Approvals" }],
+  rides: [{ key: "history", label: "Ride History" }, { key: "profiles", label: "Driver Approvals" }],
 };
 const labels: Record<string, string> = { approve: "Approve", revoke: "Revoke approval", approved: "Approve", rejected: "Reject", pending: "Mark pending", cancel: "Cancel", decline: "Decline", delete: "Delete" };
 const errorMessage = (err: any) => err?.response?.data?.detail || "Could not complete the request. Please try again.";
 
 export function AdminModulePanel({ module, refreshing, pendingCounts, onMutate }: { module: ManagedModule; refreshing: boolean; pendingCounts?: Record<string, number>; onMutate?: () => void }) {
   const [kind, setKind] = useState(sections[module][0].key);
+  const [group, setGroup] = useState<"scheduled" | "realtime">("scheduled");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -37,12 +41,12 @@ export function AdminModulePanel({ module, refreshing, pendingCounts, onMutate }
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    apiClient.get<Result>(`/admin/modules/${module}/`, { params: { kind, page, search: query }, signal: controller.signal })
+    apiClient.get<Result>(`/admin/modules/${module}/`, { params: { kind, page, search: query, ...(module === "rides" && kind === "history" ? { group } : {}) }, signal: controller.signal })
       .then(res => { if (!controller.signal.aborted) setData(res.data); })
       .catch(err => { if (!controller.signal.aborted) { setError(errorMessage(err)); setData(null); } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [module, kind, page, query, refreshing, revision]);
+  }, [module, kind, group, page, query, refreshing, revision]);
 
   const act = useCallback(async () => {
     if (!pending || busy) return;
@@ -68,13 +72,19 @@ export function AdminModulePanel({ module, refreshing, pendingCounts, onMutate }
         {badge > 0 && <View style={{ backgroundColor: appColors.danger, borderRadius: 9, minWidth: 18, height: 18, paddingHorizontal: 5, alignItems: "center", justifyContent: "center" }}><Text style={{ color: appColors.white, fontSize: 10, fontWeight: "800" }}>{badge}</Text></View>}
       </Pressable>;
     })}</View>
+    {module === "rides" && kind === "history" && <View style={styles.row}>{([["scheduled", "Scheduled Rides"], ["realtime", "Real-time Campus Lifts"]] as const).map(([key, label]) =>
+      <Pressable key={key} style={[styles.tab, group === key && styles.selected]} onPress={() => { setGroup(key); setPage(1); }}>
+        <Text style={{ color: group === key ? appColors.white : appColors.primary }}>{label}</Text>
+      </Pressable>)}</View>}
     <TextInput accessibilityLabel="Search admin records" placeholder="Search by title, email, or record ID" value={search} onChangeText={setSearch} style={styles.input} />
     <View style={styles.row}><Text>{data?.count ?? 0} records</Text><Pressable onPress={() => setRevision(v => v + 1)}><Text style={styles.link}>Refresh</Text></Pressable></View>
     {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-    {loading ? <LoadingSkeleton variant="list" /> : data?.results.length === 0 ? <Text>No records found.</Text> : data?.results.map(item => <View key={item.id} style={styles.card}>
+    {loading ? <LoadingSkeleton variant="list" /> : data?.results.length === 0 ? <Text>No records found.</Text> : data?.results.map((item, i) => <View key={`${item.id}-${i}`} style={styles.card}>
       <Text style={styles.title}>{item.title}</Text>
       <Text style={styles.meta}>#{item.id} · {item.owner_email}</Text>
       {!!item.description && <Text>{item.description}</Text>}
+      {item.warnings !== undefined && <WarningChip warnings={item.warnings} pending={item.pending_reports} />}
+      <RatingPair ratings={item.ratings} />
       {!!item.status && <Text style={styles.link}>Status: {item.status.replaceAll("_", " ")}</Text>}
       {!!item.files?.length && (
         <View style={styles.row}>

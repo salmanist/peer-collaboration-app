@@ -69,7 +69,6 @@ class Command(BaseCommand):
             self.stderr.write("\n".join(problems))
             raise CommandError(f"{len(problems)} problem(s) found; nothing was changed.")
 
-        admin_warnings = [old for old in old_list if old in settings.ADMIN_EMAILS]
         accounts_to_rename = sum(1 for old in old_list if old in account_emails)
 
         if not dry_run:
@@ -88,7 +87,3 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"{prefix}{len(rows)} roster rows renamed, {accounts_to_rename} registered accounts renamed with them."
         ))
-        for email in admin_warnings:
-            self.stdout.write(self.style.WARNING(
-                f"WARNING: {email} is in ADMIN_EMAILS. Put the new address in ADMIN_EMAILS in .env, or that person loses admin access."
-            ))

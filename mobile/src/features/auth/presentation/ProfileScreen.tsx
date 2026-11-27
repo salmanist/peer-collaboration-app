@@ -18,11 +18,11 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 
+import { signOut } from "../../../core/auth/signOut";
 import { useSessionStore } from "../../../core/auth/session";
 import { useCollapsibleHeader } from "../../../core/navigation/useCollapsibleHeader";
 import { ProfileSkeleton } from "../../../core/components/Skeleton";
 import { fetchMe, updateMe } from "../data/authApi";
-import { fetchAdminPendingSummary } from "../../admin/data/adminApi";
 import { useCampusNotificationStore } from "../../notifications/useCampusNotificationStore";
 
 // Helpers for formatting
@@ -77,7 +77,6 @@ export default function ProfileScreen() {
   const user = useSessionStore((state) => state.user);
   const accessToken = useSessionStore((state) => state.accessToken);
   const updateUser = useSessionStore((state) => state.updateUser);
-  const clearSession = useSessionStore((state) => state.clearSession);
   const openNotifications = useCampusNotificationStore((state) => state.openCenter);
   const [editing, setEditing] = useState(false);
   const [bio, setBio] = useState("");
@@ -85,7 +84,6 @@ export default function ProfileScreen() {
   const [gender, setGender] = useState<"male" | "female" | "other">("other");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-  const [adminPendingTotal, setAdminPendingTotal] = useState(0);
 
   const editProfile = () => {
     setBio(user?.bio || "");
@@ -114,16 +112,8 @@ export default function ProfileScreen() {
       fetchMe()
         .then((me) => updateUser(me))
         .catch(() => {});
-      const userIsAdmin =
-        user?.role === "admin" ||
-        (user?.email && ["salman@lgu.edu.pk", "zahra@lgu.edu.pk"].includes(user.email.toLowerCase()));
-      if (userIsAdmin) {
-        fetchAdminPendingSummary()
-          .then((summary) => setAdminPendingTotal(summary.total || 0))
-          .catch(() => {});
-      }
     }
-  }, [accessToken, updateUser, user?.role, user?.email]);
+  }, [accessToken, updateUser]);
 
   const topOffset = insets.top > 0 ? insets.top : (Platform.OS === "android" ? (StatusBar.currentHeight || 0) : 0);
   const { headerTranslateY, handleScroll } = useCollapsibleHeader(topOffset + 34 + 2 * headerGrow);
@@ -148,12 +138,8 @@ export default function ProfileScreen() {
   const departmentText = formatDepartmentCode(user.department);
   const name = user.full_name || user.display_name || "Student";
 
-  const isAdmin =
-    user.role === "admin" ||
-    (user.email && ["salman@lgu.edu.pk", "zahra@lgu.edu.pk"].includes(user.email.toLowerCase()));
-
   const handleLogout = async () => {
-    await clearSession();
+    await signOut();
     router.replace("/(auth)/login");
   };
 
@@ -202,7 +188,7 @@ export default function ProfileScreen() {
             {user.is_email_verified && <MaterialCommunityIcons name="check-decagram" size={16} color={appColors.primary} accessibilityLabel="University email verified" />}
           </View>
           <Text style={styles.userRole}>
-            {isAdmin ? "Institutional Administrator" : (user.department || "LGU Student")}
+            {user.department || "LGU Student"}
           </Text>
 
           <View style={styles.badgeRow}>
@@ -222,37 +208,6 @@ export default function ProfileScreen() {
             <MaterialCommunityIcons name="pencil-outline" size={21} color={appColors.primary} />
           </Pressable>
         </View>
-
-        {/* Administration Section (If Admin) */}
-        {isAdmin ? (
-          <View style={styles.adminSection}>
-            <Text style={styles.hubTitle}>Administration</Text>
-            <Pressable
-              style={styles.adminCard}
-              onPress={() => router.push("/(app)/admin" as any)}
-            >
-              <View style={styles.adminIconContainer}>
-                <MaterialCommunityIcons name="shield-crown" size={24} color={appColors.primary} />
-              </View>
-              <View style={styles.adminCardBody}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Text style={styles.adminCardTitle}>Admin Center</Text>
-                  {adminPendingTotal > 0 && (
-                    <View style={{ backgroundColor: appColors.danger, borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2 }}>
-                      <Text style={{ color: appColors.white, fontSize: 11, fontWeight: "800" }}>
-                        {adminPendingTotal > 99 ? "99+" : adminPendingTotal} new
-                      </Text>
-                    </View>
-                  )}
-                </View>
-                <Text style={styles.adminCardSub}>
-                  Manage students, campus services, and moderation
-                </Text>
-              </View>
-              <MaterialCommunityIcons name="chevron-right" size={22} color={appColors.primary} />
-            </Pressable>
-          </View>
-        ) : null}
 
         {/* Student Details Card */}
         <View style={styles.detailsCard}>

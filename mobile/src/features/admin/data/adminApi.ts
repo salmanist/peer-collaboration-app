@@ -78,6 +78,8 @@ export interface AdminLostFoundItem {
 
 export interface AdminTutorItem {
   id: number;
+  warnings?: number;
+  pending_reports?: number;
   user_id: number;
   email: string;
   name: string;
@@ -89,10 +91,19 @@ export interface AdminTutorItem {
   rating_count: number;
   is_approved?: boolean;
   is_active: boolean;
+  verification_status?: "pending" | "approved" | "rejected";
+  rejection_reason?: string;
+  admin_suspended?: boolean;
+  suspension_reason?: string;
+  headline?: string;
+  bio?: string;
+  proof_links?: string[];
+  documents?: { id: number; title: string; url: string }[];
 }
 
 export interface AdminSessionItem {
   id: number;
+  ratings?: import("../../reports/data/reportsApi").RatingEntry[];
   subject: string;
   tutor_name: string;
   tutor_email: string;
@@ -223,16 +234,12 @@ export interface AdminPendingSummary {
   rides_profiles: number;
   tutoring: number;
   tutoring_tutors: number;
+  reports?: number;
 }
 
 export async function fetchAdminPendingSummary(): Promise<AdminPendingSummary> {
   const { data } = await apiClient.get<AdminPendingSummary>("/admin/pending-summary/");
   return data;
-}
-
-export async function verifyAdminPassword(password: string): Promise<boolean> {
-  const { data } = await apiClient.post<{ verified: boolean }>("/admin/verify-password/", { password });
-  return data.verified;
 }
 
 export interface AdminDepartmentItem {

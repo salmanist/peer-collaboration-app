@@ -14,8 +14,8 @@ from apps.notifications.models import CampusNotification
 class AdminModuleTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.admin = User.objects.create_user("salman@lgu.edu.pk", is_active=True)
-        cls.second_admin = User.objects.create_user("zahra@lgu.edu.pk", is_active=True)
+        cls.admin = User.objects.create_user("salman@lgu.edu.pk", is_active=True, role=User.Role.ADMIN)
+        cls.second_admin = User.objects.create_user("zahra@lgu.edu.pk", is_active=True, role=User.Role.ADMIN)
         cls.student = User.objects.create_user("student@lgu.edu.pk", is_active=True)
         cls.driver = User.objects.create_user("driver@lgu.edu.pk", is_active=True)
         cls.project = LibraryProject.objects.create(author=cls.student, title="Test project", abstract="Abstract")

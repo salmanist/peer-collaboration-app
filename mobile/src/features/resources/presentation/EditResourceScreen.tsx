@@ -92,12 +92,7 @@ export default function EditResourceScreen() {
   }, [listingId]);
 
   const confirmDelete = () => {
-    if (Platform.OS === "web") {
-      const confirmed = window.confirm("Are you sure you want to delete this listing? This action cannot be undone.");
-      if (confirmed) {
-        void handleDelete();
-      }
-    } else {
+    {
       Alert.alert(
         "Delete Listing",
         "Are you sure you want to delete this listing? This action cannot be undone.",

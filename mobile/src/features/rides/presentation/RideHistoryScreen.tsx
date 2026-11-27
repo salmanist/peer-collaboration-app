@@ -9,14 +9,20 @@ import { goBack } from "../../../core/navigation/goBack";
 import { LoadingSkeleton } from "../../../core/components/LoadingSkeleton";
 import { listRideHistory, type RideHistory } from "../data/ridesApi";
 import { TripCard } from "./TripCard";
+import { RateStudentModal } from "../../reports/presentation/RateStudentModal";
+import { RatingPair } from "../../reports/presentation/RatingPair";
+import type { StudentReviewSource } from "../../reports/data/reportsApi";
 import { useSessionStore } from "../../../core/auth/session";
 
 export default function RideHistoryScreen() {
   const insets = useSafeAreaInsets();
   const currentUser = useSessionStore((state) => state.user);
   const [data, setData] = useState<RideHistory | null>(null);
+  const [ratingDriver, setRatingDriver] = useState<{ id: number; name: string; source: StudentReviewSource; sourceId: number } | null>(null);
+  const [reviewing, setReviewing] = useState<RideHistory["realtime"][number] | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [filter, setFilter] = useState<"scheduled" | "realtime">("scheduled");
 
   useFocusEffect(
     useCallback(() => {
@@ -65,6 +71,23 @@ export default function RideHistoryScreen() {
           <LoadingSkeleton variant="list" />
         ) : data ? (
           <>
+            <View style={styles.filterRow}>
+              {(
+                [
+                  ["scheduled", "Scheduled Rides", "calendar-check", data.scheduled.length],
+                  ["realtime", "Real-time Campus Lifts", "lightning-bolt", data.realtime.length],
+                ] as const
+              ).map(([key, label, icon, count]) => (
+                <Pressable key={key} onPress={() => setFilter(key)} style={[styles.filterPill, filter === key && styles.filterPillActive]}>
+                  <MaterialCommunityIcons name={icon} size={15} color={filter === key ? appColors.white : appColors.primary} />
+                  <Text numberOfLines={1} style={[styles.filterText, filter === key && { color: appColors.white }]}>
+                    {label} ({count})
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {filter === "scheduled" && (<>
             {/* Scheduled Carpools Section */}
             <View style={styles.sectionHeader}>
               <MaterialCommunityIcons name="calendar-check" size={18} color={appColors.primary} />
@@ -90,7 +113,18 @@ export default function RideHistoryScreen() {
                       />
                       <Text style={styles.travelWithText}>{partnerText}</Text>
                     </View>
-                    <TripCard ride={ride} />
+                    <TripCard ride={ride}>
+                      <RatingPair ratings={ride.ratings} />
+                      {ride.can_rate_provider ? (
+                        <Pressable
+                          style={[styles.partnerRow, { paddingTop: 8 }]}
+                          onPress={() => setRatingDriver({ id: ride.offerer.id, name: ride.offerer.full_name || "driver", source: "scheduled_ride", sourceId: ride.id })}
+                        >
+                          <MaterialCommunityIcons name="star-outline" size={16} color={appColors.primary} />
+                          <Text style={[styles.partnerText, { color: appColors.primary, fontWeight: "700" }]}>Rate driver</Text>
+                        </Pressable>
+                      ) : null}
+                    </TripCard>
                   </View>
                 );
               })
@@ -100,8 +134,11 @@ export default function RideHistoryScreen() {
               </View>
             )}
 
+            </>)}
+
+            {filter === "realtime" && (<>
             {/* Real-time Rides Section */}
-            <View style={[styles.sectionHeader, { marginTop: 24 }]}>
+            <View style={styles.sectionHeader}>
               <MaterialCommunityIcons name="lightning-bolt" size={18} color={appColors.warning} />
               <Text style={styles.sectionTitle}>Real-time Campus Lifts</Text>
               <View style={styles.countBadge}>
@@ -142,6 +179,24 @@ export default function RideHistoryScreen() {
                       </Text>
                     </View>
                   )}
+
+                  <RatingPair ratings={ride.ratings} />
+                  {ride.can_rate_provider && ride.partner_id && ride.source ? (
+                    <Pressable
+                      style={styles.partnerRow}
+                      onPress={() => setRatingDriver({ id: ride.partner_id!, name: ride.partner_name || "driver", source: ride.source!, sourceId: ride.id })}
+                    >
+                      <MaterialCommunityIcons name="star-outline" size={16} color={appColors.primary} />
+                      <Text style={[styles.partnerText, { color: appColors.primary, fontWeight: "700" }]}>Rate driver</Text>
+                    </Pressable>
+                  ) : null}
+
+                  {ride.can_review && ride.partner_id && ride.source ? (
+                    <Pressable style={styles.partnerRow} onPress={() => setReviewing(ride)}>
+                      <MaterialCommunityIcons name="account-star-outline" size={16} color={appColors.primary} />
+                      <Text style={[styles.partnerText, { color: appColors.primary, fontWeight: "700" }]}>Rate / report passenger</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
               ))
             ) : (
@@ -149,9 +204,31 @@ export default function RideHistoryScreen() {
                 <Text style={styles.emptyText}>No real-time lift travel history yet.</Text>
               </View>
             )}
+            </>)}
           </>
         ) : null}
       </ScrollView>
+      {ratingDriver ? (
+        <RateStudentModal
+          visible
+          asProvider
+          onClose={() => setRatingDriver(null)}
+          studentId={ratingDriver.id}
+          studentName={ratingDriver.name}
+          source={ratingDriver.source}
+          sourceId={ratingDriver.sourceId}
+        />
+      ) : null}
+      {reviewing && reviewing.partner_id && reviewing.source ? (
+        <RateStudentModal
+          visible
+          onClose={() => setReviewing(null)}
+          studentId={reviewing.partner_id}
+          studentName={reviewing.partner_name || "passenger"}
+          source={reviewing.source}
+          sourceId={reviewing.id}
+        />
+      ) : null}
     </View>
   );
 }
@@ -234,6 +311,22 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: appColors.textSecondary,
   },
+  filterRow: { flexDirection: "row", gap: 8, marginBottom: 14 },
+  filterPill: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: appColors.border,
+    backgroundColor: appColors.white,
+  },
+  filterPillActive: { backgroundColor: appColors.primary, borderColor: appColors.primary },
+  filterText: { fontSize: 12, fontWeight: "700", color: appColors.primary },
   tripWrap: {
     marginBottom: 12,
   },

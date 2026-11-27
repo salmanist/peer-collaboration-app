@@ -9,6 +9,11 @@ class TutorProfile(models.Model):
         MENTOR = "mentor", "Skills & Career Mentor"
         BOTH = "both", "Tutor & Mentor"
 
+    class VerificationStatus(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -37,8 +42,21 @@ class TutorProfile(models.Model):
         default=Decimal("0.00"),
     )
     total_reviews = models.PositiveIntegerField(default=0)
-    is_approved = models.BooleanField(default=False)
+    is_approved = models.BooleanField(default=False)  # kept in sync with verification_status == APPROVED
     is_active = models.BooleanField(default=True)
+    # Set only by an administrator; while True the tutor cannot switch is_active back on.
+    admin_suspended = models.BooleanField(default=False)
+    suspension_reason = models.TextField(blank=True, default="")
+    suspended_at = models.DateTimeField(null=True, blank=True)
+    # Set when an admin lifts a disabling, so the app can show a one-time "Profile re-enabled" notice.
+    suspension_lifted_at = models.DateTimeField(null=True, blank=True)
+    verification_status = models.CharField(max_length=10, choices=VerificationStatus.choices, default=VerificationStatus.PENDING)
+    rejection_reason = models.TextField(blank=True, default="")
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    proof_links = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -51,6 +69,18 @@ class TutorProfile(models.Model):
 
     def __str__(self):
         return f"{self.user.display_name} - {self.get_profile_type_display()} ({self.average_rating}★)"
+
+
+class TutorProofDocument(models.Model):
+    """Certificate / transcript an applicant uploads to prove their skill; reviewed by an admin."""
+
+    profile = models.ForeignKey(TutorProfile, on_delete=models.CASCADE, related_name="documents")
+    file = models.FileField(upload_to="tutor_proofs/")
+    title = models.CharField(max_length=255, blank=True, default="")
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["uploaded_at"]
 
 
 class TutoringSession(models.Model):
@@ -69,6 +99,8 @@ class TutoringSession(models.Model):
         DECLINED = "declined", "Declined"
         CANCELLED = "cancelled", "Cancelled"
         COMPLETED = "completed", "Completed"
+        # Never answered by the tutor, or accepted but never started: the session did not take place.
+        EXPIRED = "expired", "Expired"
 
     tutor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -92,6 +124,8 @@ class TutoringSession(models.Model):
         default=MeetingMode.ON_CAMPUS,
     )
     location_or_link = models.CharField(max_length=255)
+    # Online sessions: Google Meet / Zoom / Discord link, added after acceptance; required before the session can start.
+    meeting_link = models.URLField(max_length=255, blank=True, default="")
     scheduled_at = models.DateTimeField()
     duration_minutes = models.PositiveIntegerField(default=60)
     notes = models.TextField(max_length=1500, blank=True, default="")
@@ -100,6 +134,9 @@ class TutoringSession(models.Model):
         choices=Status.choices,
         default=Status.PENDING,
     )
+    # Set when the tutor presses "Start session"; a session can only be completed after it was started.
+    started_at = models.DateTimeField(null=True, blank=True)
+    reminder_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -263,3 +300,21 @@ class SkillTopic(models.Model):
         return f"{self.name} ({self.category})"
 
 
+
+
+def sync_tutor_rating(tutor_user):
+    """Recompute the stored rating and review count from the real reviews."""
+    from django.db.models import Avg, Count
+
+    stats = SessionReview.objects.filter(tutor=tutor_user).aggregate(a=Avg("rating"), c=Count("id"))
+    TutorProfile.objects.filter(user=tutor_user).update(average_rating=round(stats["a"] or 0, 2), total_reviews=stats["c"])
+
+
+# Reviews also vanish when a session or user is deleted (cascade); keep the counters honest.
+from django.db.models.signals import post_delete  # noqa: E402
+from django.dispatch import receiver  # noqa: E402
+
+
+@receiver(post_delete, sender=SessionReview)
+def _resync_after_review_delete(sender, instance, **kwargs):
+    sync_tutor_rating(instance.tutor)

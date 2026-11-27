@@ -3,16 +3,23 @@ import { Platform } from "react-native";
 import { create } from "zustand";
 
 import {
+  acknowledgeNotification,
   adminCreateNotification,
   adminDeleteNotification,
   adminFetchNotifications,
   CampusNotificationItem,
+  clearAllNotifications,
+  clearNotification,
   CreateNotificationPayload,
   dismissNotificationPopup,
   fetchCampusNotifications,
-  markAllNotificationsRead,
-  markNotificationRead,
 } from "./data/notificationsApi";
+
+// Toast rules: at most 3 on screen (rest wait in a queue); only fresh notifications toast on (re)load.
+export const MAX_VISIBLE_TOASTS = 3;
+const FRESH_TOAST_WINDOW_MS = 10 * 60 * 1000;
+
+const unreadOf = (list: CampusNotificationItem[]) => list.filter((n) => !n.is_read).length;
 
 const DISMISSED_POPUPS_KEY = "lgu_dismissed_notification_popups_v1";
 
@@ -47,17 +54,24 @@ async function writeDismissedPopupIds(ids: string[]) {
 }
 
 interface CampusNotificationState {
+  // The bell panel: one list, shared with the toasts (a toast is just a transient view of a list item).
   notifications: CampusNotificationItem[];
   unseenCount: number;
-  activePopupNotification: CampusNotificationItem | null;
+  toasts: CampusNotificationItem[];
+  toastQueue: CampusNotificationItem[];
   dismissedPopupIds: string[];
   isLoading: boolean;
   isCenterOpen: boolean;
+  socketConnected: boolean;
 
   fetchNotifications: () => Promise<void>;
-  dismissPopup: (notificationId: string) => Promise<void>;
-  markAsRead: (notificationId: string) => Promise<void>;
-  markAllAsRead: () => Promise<void>;
+  receiveNotification: (item: CampusNotificationItem) => void;
+  applyRemoteState: (action: string, ids: string[]) => void;
+  setSocketConnected: (connected: boolean) => void;
+  dismissToast: (notificationId: string) => Promise<void>;
+  clearOne: (notificationId: string) => Promise<void>;
+  clearAll: () => Promise<void>;
+  acknowledge: (notificationId: string) => Promise<void>;
   openCenter: () => void;
   closeCenter: () => void;
 
@@ -68,13 +82,38 @@ interface CampusNotificationState {
   deleteBroadcast: (id: string) => Promise<void>;
 }
 
-export const useCampusNotificationStore = create<CampusNotificationState>((set, get) => ({
+export const useCampusNotificationStore = create<CampusNotificationState>((set, get) => {
+  /** Adds a toast if there is room, otherwise queues it. Each notification toasts at most once per session. */
+  const enqueueToast = (item: CampusNotificationItem) => {
+    const { toasts, toastQueue, dismissedPopupIds } = get();
+    if (dismissedPopupIds.includes(item.id) || toasts.some((t) => t.id === item.id) || toastQueue.some((t) => t.id === item.id)) return;
+    if (toasts.length < MAX_VISIBLE_TOASTS) set({ toasts: [...toasts, item] });
+    else set({ toastQueue: [...toastQueue, item] });
+  };
+
+  const removeToast = (id: string) => {
+    const { toasts, toastQueue } = get();
+    const nextToasts = toasts.filter((t) => t.id !== id);
+    const nextQueue = toastQueue.filter((t) => t.id !== id);
+    while (nextToasts.length < MAX_VISIBLE_TOASTS && nextQueue.length > 0) nextToasts.push(nextQueue.shift()!);
+    set({ toasts: nextToasts, toastQueue: nextQueue });
+  };
+
+  const rememberToasted = (ids: string[]) => {
+    const merged = Array.from(new Set([...get().dismissedPopupIds, ...ids]));
+    set({ dismissedPopupIds: merged });
+    void writeDismissedPopupIds(merged);
+  };
+
+  return {
   notifications: [],
   unseenCount: 0,
-  activePopupNotification: null,
+  toasts: [],
+  toastQueue: [],
   dismissedPopupIds: [],
   isLoading: false,
   isCenterOpen: false,
+  socketConnected: false,
 
   adminBroadcasts: [],
 
@@ -84,77 +123,110 @@ export const useCampusNotificationStore = create<CampusNotificationState>((set, 
       const localDismissed = await readDismissedPopupIds();
       const res = await fetchCampusNotifications();
 
-      const combinedDismissed = Array.from(
-        new Set([...localDismissed, ...res.notifications.filter((n) => n.is_popup_dismissed).map((n) => n.id)])
+      const dismissed = Array.from(
+        new Set([...localDismissed, ...get().dismissedPopupIds, ...res.notifications.filter((n) => n.is_popup_dismissed).map((n) => n.id)])
       );
+      set({ notifications: res.notifications, unseenCount: unreadOf(res.notifications), dismissedPopupIds: dismissed, isLoading: false });
 
-      // Find the first notification that hasn't had its popup dismissed
-      const candidatePopup = res.notifications.find(
-        (n) => !combinedDismissed.includes(n.id) && !n.is_popup_dismissed
-      );
-
-      const unreadCount = res.notifications.filter((n) => !n.is_read).length;
-
-      set({
-        notifications: res.notifications,
-        unseenCount: unreadCount,
-        dismissedPopupIds: combinedDismissed,
-        activePopupNotification: candidatePopup || null,
-        isLoading: false,
-      });
+      // Toast what the user has not been shown yet: fresh items, and critical notices whatever their age.
+      const now = Date.now();
+      res.notifications
+        .filter((n) => !n.is_read && !dismissed.includes(n.id))
+        .filter((n) => n.requires_ack || now - new Date(n.created_at).getTime() < FRESH_TOAST_WINDOW_MS)
+        .reverse()
+        .forEach(enqueueToast);
+      // Drop toasts whose notification no longer exists (cleared on another device).
+      const live = new Set(res.notifications.map((n) => n.id));
+      const { toasts, toastQueue } = get();
+      [...toasts, ...toastQueue].filter((t) => !live.has(t.id)).forEach((t) => removeToast(t.id));
     } catch {
       set({ isLoading: false });
     }
   },
 
-  dismissPopup: async (notificationId: string) => {
-    const currentDismissed = get().dismissedPopupIds;
-    const nextDismissed = Array.from(new Set([...currentDismissed, notificationId]));
+  // Live arrival over the socket: the same record goes into the panel and becomes a toast.
+  receiveNotification: (item) => {
+    const list = get().notifications;
+    if (!list.some((n) => n.id === item.id)) {
+      const next = [item, ...list];
+      set({ notifications: next, unseenCount: unreadOf(next) });
+    }
+    enqueueToast(item);
+  },
 
-    set({
-      dismissedPopupIds: nextDismissed,
-      activePopupNotification: null,
-    });
+  // State changes made on another device (or by another tab) arrive here.
+  applyRemoteState: (action, ids) => {
+    const list = get().notifications;
+    if (action === "read") {
+      const next = list.map((n) => (ids.includes(n.id) ? { ...n, is_read: true } : n));
+      set({ notifications: next, unseenCount: unreadOf(next) });
+    } else if (action === "all_read") {
+      const next = list.map((n) => ({ ...n, is_read: true }));
+      set({ notifications: next, unseenCount: 0 });
+    } else if (action === "cleared" || action === "all_cleared") {
+      const next = list.filter((n) => !ids.includes(n.id));
+      set({ notifications: next, unseenCount: unreadOf(next) });
+      ids.forEach(removeToast);
+    }
+  },
 
-    void writeDismissedPopupIds(nextDismissed);
+  setSocketConnected: (connected) => set({ socketConnected: connected }),
 
+  // Closing a toast hides the toast only; the bell item stays (same record, separate state).
+  dismissToast: async (notificationId: string) => {
+    removeToast(notificationId);
+    rememberToasted([notificationId]);
     try {
       await dismissNotificationPopup(notificationId);
-    } catch {}
+    } catch {
+      // Local dismissed list already prevents a repeat toast; the server flag is retried on the next dismissal.
+    }
   },
 
-  markAsRead: async (notificationId: string) => {
-    const list = get().notifications.map((item) =>
-      item.id === notificationId ? { ...item, is_read: true, is_popup_dismissed: true } : item
-    );
-    const unreadCount = list.filter((n) => !n.is_read).length;
-
-    set({
-      notifications: list,
-      unseenCount: unreadCount,
-    });
-
+  // Click on a panel item / toast: mark read and remove it from the active list immediately.
+  clearOne: async (notificationId: string) => {
+    const before = get().notifications;
+    const item = before.find((n) => n.id === notificationId);
+    if (!item || item.requires_ack) return;
+    const next = before.filter((n) => n.id !== notificationId);
+    set({ notifications: next, unseenCount: unreadOf(next) });
+    removeToast(notificationId);
+    rememberToasted([notificationId]);
     try {
-      await markNotificationRead(notificationId);
-    } catch {}
+      await clearNotification(notificationId);
+    } catch {
+      set({ notifications: before, unseenCount: unreadOf(before) }); // roll back, then resync with the server
+      void get().fetchNotifications();
+    }
   },
 
-  markAllAsRead: async () => {
-    const list = get().notifications.map((item) => ({
-      ...item,
-      is_read: true,
-      is_popup_dismissed: true,
-    }));
-
-    set({
-      notifications: list,
-      unseenCount: 0,
-      activePopupNotification: null,
-    });
-
+  clearAll: async () => {
+    const before = get().notifications;
+    const keep = before.filter((n) => n.requires_ack); // critical notices survive Clear all
+    const removed = before.filter((n) => !n.requires_ack).map((n) => n.id);
+    set({ notifications: keep, unseenCount: unreadOf(keep) });
+    removed.forEach(removeToast);
+    rememberToasted(removed);
     try {
-      await markAllNotificationsRead();
-    } catch {}
+      await clearAllNotifications();
+    } catch {
+      set({ notifications: before, unseenCount: unreadOf(before) });
+      void get().fetchNotifications();
+    }
+  },
+
+  acknowledge: async (notificationId: string) => {
+    const before = get().notifications;
+    const next = before.filter((n) => n.id !== notificationId);
+    set({ notifications: next, unseenCount: unreadOf(next) });
+    removeToast(notificationId);
+    rememberToasted([notificationId]);
+    try {
+      await acknowledgeNotification(notificationId);
+    } catch {
+      set({ notifications: before, unseenCount: unreadOf(before) });
+      void get().fetchNotifications();
+    }
   },
 
   openCenter: () => set({ isCenterOpen: true }),
@@ -183,4 +255,5 @@ export const useCampusNotificationStore = create<CampusNotificationState>((set, 
     }));
     void get().fetchNotifications();
   },
-}));
+  };
+});

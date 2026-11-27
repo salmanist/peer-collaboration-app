@@ -24,7 +24,7 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
-        users = list(User.objects.filter(email__in=settings.ADMIN_EMAILS))
+        users = list(User.objects.filter(role=User.Role.ADMIN))
         if not users:
             raise CommandError("No configured admin accounts exist to receive the samples.")
         added = 0

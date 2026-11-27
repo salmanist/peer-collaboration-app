@@ -4,7 +4,8 @@ import { FelloLogo } from "../../../core/components/FelloLogo";
 import { PasswordInput } from "../../../core/components/PasswordInput";
 import axios from "axios";
 import { router } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { getRememberedEmail, rememberEmail } from "../../../core/auth/rememberedEmail";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -43,6 +44,11 @@ export default function LoginScreen() {
   const setSession = useSessionStore((state) => state.setSession);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+
+  // Prefill the email used last time (never the password).
+  useEffect(() => {
+    void getRememberedEmail().then((saved) => saved && setEmail((current) => current || saved));
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -54,6 +60,7 @@ export default function LoginScreen() {
     try {
       const data = await login(email.trim().toLowerCase(), password);
       await setSession({ access: data.access, refresh: data.refresh }, data.user);
+      void rememberEmail(email);
       router.replace("/(app)" as any);
     } catch (error) {
       setError(getLoginErrorMessage(error));

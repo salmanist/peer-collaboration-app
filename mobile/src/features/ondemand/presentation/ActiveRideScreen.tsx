@@ -22,6 +22,9 @@ import { RideMap } from "./RideMap";
 import { usePolling } from "./usePolling";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
 import { confirmAction } from "../../../core/ui/confirmAction";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
+import { RatingPair } from "../../reports/presentation/RatingPair";
+import { RateStudentModal, StudentRatingBadge } from "../../reports/presentation/RateStudentModal";
 
 const ACTIVE: RideStatus[] = ["requested", "accepted", "arrived", "in_progress"];
 
@@ -123,6 +126,8 @@ export default function ActiveRideScreen({ embedded = false, initialRide, onClos
   const [isLoaded, setIsLoaded] = useState(!!initialRide);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [reviewingRider, setReviewingRider] = useState(false);
+  const [ratingDriver, setRatingDriver] = useState(false);
   const lastRideId = useRef<number | null>(null);
   const isDriver = !!ride && ride.driver?.id === userId;
 
@@ -327,6 +332,24 @@ export default function ActiveRideScreen({ embedded = false, initialRide, onClos
             <Text style={styles.paymentNote}>
               Pay the fuel contribution directly to your driver in cash upon completion.
             </Text>
+            <ReportProfileButton kind="driver" targetUserId={ride.driver.id} label="Report this driver" style={{ alignSelf: "flex-start" }} />
+            {ride.status === "completed" ? (
+              <>
+                <RatingPair ratings={ride.ratings} />
+                <Pressable style={[styles.primaryBtn, { marginTop: 10 }]} onPress={() => setRatingDriver(true)}>
+                  <Text style={styles.primaryBtnText}>Rate driver</Text>
+                </Pressable>
+                <RateStudentModal
+                  visible={ratingDriver}
+                  asProvider
+                  onClose={() => setRatingDriver(false)}
+                  studentId={ride.driver.id}
+                  studentName={ride.driver.full_name}
+                  source="ride"
+                  sourceId={ride.id}
+                />
+              </>
+            ) : null}
           </View>
         )}
 
@@ -341,8 +364,25 @@ export default function ActiveRideScreen({ embedded = false, initialRide, onClos
               <View style={{ flex: 1 }}>
                 <Text style={styles.profileName}>{ride.rider.full_name}</Text>
                 <Text style={styles.profileDetail}>Meet passenger at the pickup spot</Text>
+                <StudentRatingBadge rating={ride.rider.rating} />
               </View>
             </View>
+            {ride.status === "completed" ? (
+              <>
+                <RatingPair ratings={ride.ratings} />
+                <Pressable style={[styles.primaryBtn, { marginTop: 10 }]} onPress={() => setReviewingRider(true)}>
+                  <Text style={styles.primaryBtnText}>Rate passenger</Text>
+                </Pressable>
+                <RateStudentModal
+                  visible={reviewingRider}
+                  onClose={() => setReviewingRider(false)}
+                  studentId={ride.rider.id}
+                  studentName={ride.rider.full_name}
+                  source="ride"
+                  sourceId={ride.id}
+                />
+              </>
+            ) : null}
           </View>
         )}
 

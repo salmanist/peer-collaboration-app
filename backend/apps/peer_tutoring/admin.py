@@ -28,8 +28,8 @@ class SkillTopicAdmin(admin.ModelAdmin):
 
 @admin.register(TutorProfile)
 class TutorProfileAdmin(admin.ModelAdmin):
-    list_display = ("user", "profile_type", "headline", "average_rating", "total_reviews", "is_active", "created_at")
-    list_filter = ("profile_type", "is_active", "is_free")
+    list_display = ("user", "profile_type", "headline", "average_rating", "total_reviews", "verification_status", "is_active", "created_at")
+    list_filter = ("verification_status", "profile_type", "is_active", "is_free")
     search_fields = ("user__email", "headline", "bio", "subjects", "skills")
 
 

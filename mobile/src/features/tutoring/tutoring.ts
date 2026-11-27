@@ -1,7 +1,7 @@
 export type ProfileType = "tutor" | "mentor" | "both";
 export type SessionType = "academic" | "skill_mentorship" | "career_guidance";
 export type MeetingMode = "on_campus" | "online";
-export type SessionStatus = "pending" | "accepted" | "declined" | "cancelled" | "completed";
+export type SessionStatus = "pending" | "accepted" | "declined" | "cancelled" | "completed" | "expired";
 
 export interface SessionReview {
   id: number;
@@ -12,6 +12,22 @@ export interface SessionReview {
   rating: number;
   comment: string;
   created_at: string;
+}
+
+export type VerificationStatus = "pending" | "approved" | "rejected";
+
+export interface ProofDocument {
+  id: number;
+  title: string;
+  url: string;
+  uploaded_at?: string;
+}
+
+export interface ProofFile {
+  uri: string;
+  name: string;
+  mimeType?: string | null;
+  file?: File; // web needs the real File; native uses { uri, name, type }
 }
 
 export interface TutorProfile {
@@ -33,6 +49,14 @@ export interface TutorProfile {
   average_rating: string;
   total_reviews: number;
   is_approved?: boolean;
+  verification_status?: VerificationStatus;
+  rejection_reason?: string;
+  admin_suspended?: boolean;
+  suspension_reason?: string;
+  suspension_lifted_at?: string | null;
+  reviewed_at?: string | null;
+  proof_links?: string[];
+  documents?: ProofDocument[];
   is_active: boolean;
   recent_reviews: SessionReview[];
   created_at: string;
@@ -49,6 +73,7 @@ export interface CreateTutorProfilePayload {
   is_free: boolean;
   hourly_fee?: number | string | null;
   is_active?: boolean;
+  proof_links?: string[];
 }
 
 export interface TutoringSession {
@@ -60,6 +85,9 @@ export interface TutoringSession {
   learner_id: number;
   learner_name: string;
   learner_email: string;
+  meeting_link?: string;
+  learner_rating?: { average: number; count: number };
+  ratings?: import("../reports/data/reportsApi").RatingEntry[];
   learner_department: string;
   subject_or_skill: string;
   session_type: SessionType;
@@ -69,6 +97,8 @@ export interface TutoringSession {
   duration_minutes: number;
   notes: string;
   status: SessionStatus;
+  // Set when the tutor pressed Start session; a session can only be completed after that.
+  started_at?: string | null;
   has_review: boolean;
   review?: SessionReview | null;
   created_at: string;

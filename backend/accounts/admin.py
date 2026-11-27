@@ -35,3 +35,24 @@ class EmailVerificationAdmin(admin.ModelAdmin):
 class StudentRosterAdmin(admin.ModelAdmin):
     list_display = ["email", "full_name", "dept", "enrollment_year", "phone_number", "imported_at"]
     search_fields = ["email", "full_name", "dept__name", "dept__short_name"]
+
+
+from .models import AuditLog  # noqa: E402
+
+
+@admin.register(AuditLog)
+class AuditLogAdmin(admin.ModelAdmin):
+    """Read-only: nobody can add, edit or delete audit entries."""
+
+    list_display = ["created_at", "action", "actor_email", "target_type", "target_id", "ip_address"]
+    list_filter = ["action"]
+    search_fields = ["actor_email", "action"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

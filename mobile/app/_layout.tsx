@@ -12,6 +12,7 @@ import { DataStoreProvider } from "../src/core/data/DataStore";
 import { DataStoreProvider as ModuleDataStoreProvider } from "../src/core/store/DataStoreContext";
 import { applyGlobalFontFamily } from "../src/core/theme/typography";
 import { colors } from "../src/core/ui/theme";
+import { AppDialogHost } from "../src/core/ui/appDialog";
 
 // Keep the native launch surface until the full Fello branded view has drawn.
 void SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -23,6 +24,7 @@ export default function RootLayout() {
   const segments = useSegments();
   const isHydrated = useSessionStore((state) => state.isHydrated);
   const accessToken = useSessionStore((state) => state.accessToken);
+  const role = useSessionStore((state) => state.user?.role);
   const hydrate = useSessionStore((state) => state.hydrate);
   const [fontsLoaded, fontError] = useFonts({
     ...MaterialCommunityIcons.font,
@@ -39,12 +41,19 @@ export default function RootLayout() {
     if (!isHydrated || (!fontsLoaded && !fontError)) return;
 
     const inAuthGroup = segments[0] === "(auth)";
+    const inAdminArea = segments[0] === "(app)" && (segments as string[])[1] === "admin";
+    const isAdmin = role === "admin";
     if (!accessToken && !inAuthGroup) {
       router.replace("/(auth)/login");
     } else if (accessToken && inAuthGroup) {
+      router.replace(isAdmin ? "/(app)/admin" : "/(app)");
+    } else if (accessToken && isAdmin && !inAdminArea) {
+      // The administrator account only ever sees the admin portal.
+      router.replace("/(app)/admin");
+    } else if (accessToken && !isAdmin && inAdminArea) {
       router.replace("/(app)");
     }
-  }, [isHydrated, fontsLoaded, fontError, accessToken, segments, router]);
+  }, [isHydrated, fontsLoaded, fontError, accessToken, role, segments, router]);
 
   const appReady = isHydrated && (fontsLoaded || !!fontError);
 
@@ -56,6 +65,7 @@ export default function RootLayout() {
         <SafeAreaProvider>
           {appReady && <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background }, animation: "none" }} />}
           {(showSplash || !appReady) && <AppSplashScreen ready={appReady} onFinish={finishSplash} />}
+          <AppDialogHost />
         </SafeAreaProvider>
       </ModuleDataStoreProvider>
     </DataStoreProvider>

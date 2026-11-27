@@ -16,6 +16,7 @@ urlpatterns = [
     path("api/resources/", include("apps.resource_sharing.urls")),
     path("api/lost-and-found/", include("apps.lost_and_found.urls")),
     path("api/tutoring/", include("apps.peer_tutoring.urls")),
+    path("api/reports/", include("apps.reports.urls")),
     path("api/notifications/", include("apps.notifications.urls")),
     path("api/chatbot/", include("apps.chatbot.urls")),
     path("api/departments/", DepartmentListView.as_view(), name="departments-list"),

@@ -101,8 +101,7 @@ export default function MyProjectsScreen() {
       setProjects((prev) => prev.filter((p) => p.id !== project.id));
     } catch {
       const message = "Couldn't delete this project. Please try again.";
-      if (Platform.OS === "web") window.alert(message);
-      else Alert.alert(message);
+      Alert.alert(message);
     } finally {
       setDeletingId(null);
     }
@@ -110,11 +109,7 @@ export default function MyProjectsScreen() {
 
   const confirmDelete = (project: LibraryProject) => {
     const message = `"${project.title}" will be permanently removed. This cannot be undone.`;
-    if (Platform.OS === "web") {
-      if (window.confirm(`Delete this project?\n\n${message}`)) void performDelete(project);
-      return;
-    }
-    Alert.alert("Delete this project?", message, [
+        Alert.alert("Delete this project?", message, [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: () => performDelete(project) },
     ]);

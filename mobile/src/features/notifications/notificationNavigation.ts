@@ -35,6 +35,17 @@ export function resolveNotificationTarget(item: Partial<CampusNotificationItem>)
   if (actionUrl) {
     const cleanRoute = actionUrl.startsWith("/") ? actionUrl : `/(app)/${actionUrl}`;
 
+    if (cleanRoute.includes("admin")) {
+      return {
+        route: cleanRoute,
+        isExternal: false,
+        actionLabel: "Open Admin",
+        categoryLabel: "Admin Center",
+        icon: "shield-account",
+        accentColor: colors.textSecondary,
+        badgeBg: colors.surfaceContainer,
+      };
+    }
     if (cleanRoute.includes("rides") || cleanRoute.includes("ondemand")) {
       return {
         route: cleanRoute,
@@ -99,17 +110,6 @@ export function resolveNotificationTarget(item: Partial<CampusNotificationItem>)
         icon: "storefront-outline",
         accentColor: colors.emerald600,
         badgeBg: colors.emerald100,
-      };
-    }
-    if (cleanRoute.includes("admin")) {
-      return {
-        route: cleanRoute,
-        isExternal: false,
-        actionLabel: "Open Admin",
-        categoryLabel: "Admin Center",
-        icon: "shield-account",
-        accentColor: colors.textSecondary,
-        badgeBg: colors.surfaceContainer,
       };
     }
     if (cleanRoute.includes("profile")) {

@@ -60,6 +60,7 @@ class LibraryProjectListCreateView(generics.ListCreateAPIView):
             "New Library Project in Admin Center",
             f"{request.user.full_name or request.user.email} uploaded '{project.title}' for approval.",
             sender=request.user,
+            tab="library",
         )
 
         headers = self.get_success_headers(serializer.data)
@@ -208,6 +209,9 @@ class NoteListCreateView(generics.ListCreateAPIView):
         files = request.FILES.getlist("files")
         if not files:
             return Response({"files": ["At least one file is required."]}, status=status.HTTP_400_BAD_REQUEST)
+        too_big = [f.name for f in files if f.size > 10 * 1024 * 1024]
+        if too_big:
+            return Response({"files": [f"Each file must be 10MB or smaller: {', '.join(too_big)}."]}, status=status.HTTP_400_BAD_REQUEST)
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -217,6 +221,7 @@ class NoteListCreateView(generics.ListCreateAPIView):
             "New Course Note in Admin Center",
             f"{request.user.full_name or request.user.email} uploaded note '{note.title}' for approval.",
             sender=request.user,
+            tab="library",
         )
 
         headers = self.get_success_headers(serializer.data)

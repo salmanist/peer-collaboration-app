@@ -68,6 +68,7 @@ class DriverApplyView(APIView):
             "New Driver Request in Admin Center",
             f"{request.user.full_name or request.user.email} applied to become a driver. Tap to review.",
             sender=request.user,
+            tab="rides",
         )
         return Response(RideProfileSerializer(profile).data)
 
@@ -81,6 +82,8 @@ class DriverStopView(APIView):
         profile = _ensure_profile(request.user)
         if profile.role != RideProfile.Role.DRIVER:
             return _error("You are not a driver.")
+        if profile.is_suspended:
+            return _error("Your driver profile is disabled. Only an administrator can lift it.", status.HTTP_403_FORBIDDEN)
         if OnDemandRide.objects.filter(driver=request.user, status__in=OnDemandRide.ACTIVE_STATUSES).exists():
             return _error("Finish or cancel your current ride first.")
         reset_to_rider(profile)
@@ -373,6 +376,10 @@ def _expire_peer_requests():
     PeerRideRequest.objects.filter(status=PeerRideRequest.Status.OPEN, created_at__lt=cutoff).exclude(
         poster__email__startswith="fello."
     ).update(status=PeerRideRequest.Status.CANCELLED)
+    stale = timezone.now() - datetime.timedelta(minutes=PeerRideRequest.ACCEPTED_EXPIRE_MINUTES)
+    PeerRideRequest.objects.filter(status=PeerRideRequest.Status.ACCEPTED, accepted_at__lt=stale).update(
+        status=PeerRideRequest.Status.COMPLETED
+    )
 
 
 def _peer_qs():
@@ -473,12 +480,15 @@ class PeerRideRequestCompleteView(APIView):
 
     def post(self, request, pk):
         obj = get_object_or_404(_peer_qs(), pk=pk)
-        if obj.poster_id != request.user.id:
-            return _error("Only the poster can mark this ride as completed.", status.HTTP_403_FORBIDDEN)
+        if request.user.id not in (obj.poster_id, obj.responder_id):
+            return _error("Only the people on this ride can end it.", status.HTTP_403_FORBIDDEN)
         if obj.status != PeerRideRequest.Status.ACCEPTED:
             return _error("Only an accepted ride can be marked completed.")
         obj.status = PeerRideRequest.Status.COMPLETED
         obj.save(update_fields=["status"])
+        other = obj.responder if request.user.id == obj.poster_id else obj.poster
+        if other:
+            notify(other, f"Your ride to {obj.drop_label} has ended. You can rate it from your ride history.", target=obj)
         return Response(PeerRideRequestSerializer(obj).data)
 
 
@@ -500,6 +510,30 @@ class PeerRideChatMessageListView(generics.ListCreateAPIView):
     def get_queryset(self):
         req = self.get_ride_request()
         return PeerRideChatMessage.objects.select_related("sender").filter(request=req)
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        req = self.get_ride_request()
+        data = response.data if isinstance(response.data, dict) else {"results": response.data}
+        data["is_closed"] = req.status in (PeerRideRequest.Status.COMPLETED, PeerRideRequest.Status.CANCELLED)
+        if req.status == PeerRideRequest.Status.COMPLETED and req.responder_id:
+            from apps.reports.models import ProviderReview, StudentReview
+
+            giver = req.poster if req.kind == PeerRideRequest.Kind.OFFERING else req.responder
+            me_driver = giver.id == request.user.id
+            partner = req.responder if request.user.id == req.poster_id else req.poster
+            done = (
+                StudentReview.objects.filter(source="peer_lift", source_id=req.id, reviewer=request.user).exists()
+                if me_driver
+                else ProviderReview.objects.filter(source="peer_lift", source_id=req.id, reviewer=request.user).exists()
+            )
+            data["review"] = {
+                "role": "driver" if me_driver else "passenger",
+                "partner_id": partner.id,
+                "partner_name": partner.full_name or partner.email,
+                "done": done,
+            }
+        return Response(data)
 
     def perform_create(self, serializer):
         req = self.get_ride_request()

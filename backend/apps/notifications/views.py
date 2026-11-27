@@ -1,23 +1,33 @@
-from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.audit import audit
+
 from .models import CampusNotification, UserNotificationState
+from .realtime import push_state
 from .serializers import CampusNotificationSerializer, CreateCampusNotificationSerializer
 
 
 def is_admin_user(user):
-    if not user or not user.is_authenticated:
-        return False
-    if getattr(user, "is_staff", False) or getattr(user, "is_superuser", False):
-        return True
-    if getattr(user, "role", None) == "admin":
-        return True
-    email = getattr(user, "email", "").lower()
-    return email in settings.ADMIN_EMAILS
+    return bool(user and user.is_authenticated and getattr(user, "is_admin", False))
+
+
+def visible_notifications(user):
+    """Active notifications this user may see: broadcasts plus the ones addressed to them."""
+    return CampusNotification.objects.filter(Q(target_user__isnull=True) | Q(target_user=user), is_active=True)
+
+
+def apply_state(user, ids, **fields):
+    """Bulk upsert of per-user state rows (one query to find them, one to create, one to update)."""
+    ids = list(ids)
+    existing = set(UserNotificationState.objects.filter(user=user, notification_id__in=ids).values_list("notification_id", flat=True))
+    UserNotificationState.objects.bulk_create(
+        [UserNotificationState(user=user, notification_id=i) for i in ids if i not in existing], ignore_conflicts=True
+    )
+    UserNotificationState.objects.filter(user=user, notification_id__in=ids).update(**fields)
 
 
 class StudentNotificationListView(APIView):
@@ -35,6 +45,12 @@ class StudentNotificationListView(APIView):
             Q(target_user__isnull=True) | Q(target_user=request.user),
             is_active=True,
         )
+        cleared_ids = [nid for nid, st in user_states.items() if st.is_cleared]
+        if cleared_ids:
+            notifications = notifications.exclude(id__in=cleared_ids)  # cleared = hidden for this user only
+        if not is_admin_user(request.user):
+            # Admin-only alerts (review requests, lockouts...) must never reach a student's list.
+            notifications = notifications.exclude(category="admin").exclude(action_url__startswith="/(app)/admin")
         serializer = CampusNotificationSerializer(
             notifications, many=True, context={"request": request, "user_states": user_states}
         )
@@ -68,25 +84,23 @@ class StudentNotificationListView(APIView):
         )
 
 
+def _get_visible_or_404(request, notification_id):
+    notification = visible_notifications(request.user).filter(id=notification_id).first()
+    if notification is None:
+        return None, Response({"detail": "Notification not found"}, status=status.HTTP_404_NOT_FOUND)
+    return notification, None
+
+
 class DismissPopupView(APIView):
+    """Hides the toast only. The notification stays in the bell panel."""
+
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, notification_id):
-        try:
-            notification = CampusNotification.objects.get(id=notification_id, is_active=True)
-        except CampusNotification.DoesNotExist:
-            return Response(
-                {"detail": "Notification not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        state, _ = UserNotificationState.objects.get_or_create(
-            user=request.user, notification=notification
-        )
-        state.is_popup_dismissed = True
-        state.dismissed_at = timezone.now()
-        state.save()
-
+        notification, error = _get_visible_or_404(request, notification_id)
+        if error:
+            return error
+        apply_state(request.user, [notification.id], is_popup_dismissed=True, dismissed_at=timezone.now())
         return Response({"status": "popup_dismissed", "notification_id": notification.id})
 
 
@@ -94,22 +108,11 @@ class MarkReadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, notification_id):
-        try:
-            notification = CampusNotification.objects.get(id=notification_id, is_active=True)
-        except CampusNotification.DoesNotExist:
-            return Response(
-                {"detail": "Notification not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        state, _ = UserNotificationState.objects.get_or_create(
-            user=request.user, notification=notification
-        )
-        state.is_read = True
-        state.is_popup_dismissed = True
-        state.read_at = timezone.now()
-        state.save()
-
+        notification, error = _get_visible_or_404(request, notification_id)
+        if error:
+            return error
+        apply_state(request.user, [notification.id], is_read=True, is_popup_dismissed=True, read_at=timezone.now())
+        push_state(request.user.id, "read", [notification.id])
         return Response({"status": "marked_read", "notification_id": notification.id})
 
 
@@ -117,20 +120,64 @@ class MarkAllReadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        active_notifications = CampusNotification.objects.filter(is_active=True)
-        now = timezone.now()
-
-        for notification in active_notifications:
-            state, _ = UserNotificationState.objects.get_or_create(
-                user=request.user, notification=notification
-            )
-            state.is_read = True
-            state.is_popup_dismissed = True
-            if not state.read_at:
-                state.read_at = now
-            state.save()
-
+        ids = visible_notifications(request.user).values_list("id", flat=True)
+        apply_state(request.user, ids, is_read=True, is_popup_dismissed=True, read_at=timezone.now())
+        push_state(request.user.id, "all_read")
         return Response({"status": "all_marked_read"})
+
+
+class ClearNotificationView(APIView):
+    """Removes one notification from this user's panel (read + cleared). The record stays in the database."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, notification_id):
+        notification, error = _get_visible_or_404(request, notification_id)
+        if error:
+            return error
+        if notification.requires_ack:
+            state = UserNotificationState.objects.filter(user=request.user, notification=notification).first()
+            if state is None or state.acknowledged_at is None:
+                return Response(
+                    {"detail": "This notice must be acknowledged before it can be removed."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+        now = timezone.now()
+        apply_state(request.user, [notification.id], is_read=True, is_popup_dismissed=True, is_cleared=True, read_at=now, cleared_at=now)
+        push_state(request.user.id, "cleared", [notification.id])
+        return Response({"status": "cleared", "notification_id": notification.id})
+
+
+class AcknowledgeNotificationView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, notification_id):
+        notification, error = _get_visible_or_404(request, notification_id)
+        if error:
+            return error
+        now = timezone.now()
+        apply_state(
+            request.user, [notification.id], is_read=True, is_popup_dismissed=True, is_cleared=True,
+            read_at=now, cleared_at=now, acknowledged_at=now,
+        )
+        push_state(request.user.id, "cleared", [notification.id])
+        return Response({"status": "acknowledged", "notification_id": notification.id})
+
+
+class ClearAllNotificationsView(APIView):
+    """Clears everything except notices that still need acknowledgement."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        qs = visible_notifications(request.user).filter(requires_ack=False)
+        if not is_admin_user(request.user):
+            qs = qs.exclude(category="admin")
+        ids = list(qs.values_list("id", flat=True))
+        now = timezone.now()
+        apply_state(request.user, ids, is_read=True, is_popup_dismissed=True, is_cleared=True, read_at=now, cleared_at=now)
+        push_state(request.user.id, "all_cleared", ids)
+        return Response({"status": "all_cleared", "count": len(ids)})
 
 
 class AdminNotificationListCreateView(APIView):
@@ -163,6 +210,7 @@ class AdminNotificationListCreateView(APIView):
         serializer = CreateCampusNotificationSerializer(data=request.data)
         if serializer.is_valid():
             notification = serializer.save(created_by=request.user)
+            audit(request, "broadcast_created", target=notification)
             out_serializer = CampusNotificationSerializer(
                 notification, context={"request": request}
             )
@@ -189,4 +237,5 @@ class AdminNotificationDetailView(APIView):
 
         notification.is_active = False
         notification.save()
+        audit(request, "broadcast_removed", target=notification)
         return Response({"status": "deactivated", "id": notification_id})

@@ -1,7 +1,5 @@
-from datetime import timedelta
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
-from django.utils import timezone
 
 from .models import TutoringChatMessage, TutoringSession
 
@@ -52,13 +50,10 @@ class TutoringSessionChatConsumer(AsyncJsonWebsocketConsumer):
         if session is None:
             return False
 
-        # Auto-complete expired sessions
-        if session.status == TutoringSession.Status.ACCEPTED:
-            now = timezone.now()
-            duration = session.duration_minutes or 60
-            if now >= session.scheduled_at + timedelta(minutes=duration + 30):
-                session.status = TutoringSession.Status.COMPLETED
-                session.save(update_fields=["status", "updated_at"])
+        from .lifecycle import auto_complete_expired_sessions
+
+        auto_complete_expired_sessions()
+        session.refresh_from_db()
 
         is_participant = user_id in {session.tutor_id, session.learner_id}
         is_active_or_completed = session.status in [TutoringSession.Status.ACCEPTED, TutoringSession.Status.COMPLETED]
@@ -74,13 +69,10 @@ class TutoringSessionChatConsumer(AsyncJsonWebsocketConsumer):
         if session is None:
             return None
 
-        # Auto-complete expired sessions
-        if session.status == TutoringSession.Status.ACCEPTED:
-            now = timezone.now()
-            duration = session.duration_minutes or 60
-            if now >= session.scheduled_at + timedelta(minutes=duration + 30):
-                session.status = TutoringSession.Status.COMPLETED
-                session.save(update_fields=["status", "updated_at"])
+        from .lifecycle import auto_complete_expired_sessions
+
+        auto_complete_expired_sessions()
+        session.refresh_from_db()
 
         if session.status == TutoringSession.Status.COMPLETED:
             return {"error": "This session is completed. Messaging is closed."}

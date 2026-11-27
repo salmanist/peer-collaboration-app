@@ -7,6 +7,7 @@ import { router } from "expo-router";
 import { useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -18,6 +19,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DepartmentDropdown } from "../../../core/components/DepartmentDropdown";
 import { submitLibraryProject, type LibraryProjectLevel } from "../data/libraryApi";
+import { uploadErrorMessage } from "../../../core/network/errorMessage";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
 
 const LEVELS: { value: LibraryProjectLevel; label: string }[] = [
@@ -72,8 +74,9 @@ export default function UploadProjectScreen() {
       });
       setSubmitted(true);
     } catch (err: any) {
-      const detail = err?.response?.data;
-      setError(typeof detail === "object" ? Object.values(detail).flat().join(" ") : "Couldn't submit this project.");
+      const msg = uploadErrorMessage(err, "Couldn't submit this project.");
+      setError(msg);
+      Alert.alert("Upload failed", msg);
     } finally {
       setIsSubmitting(false);
     }

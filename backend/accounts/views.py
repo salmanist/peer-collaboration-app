@@ -3,12 +3,9 @@ from django.core.cache import cache
 from django.core.mail import send_mail
 from django.http import Http404
 from rest_framework import generics, permissions, status
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from rest_framework_simplejwt.exceptions import InvalidToken
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from .models import EmailVerification, PersonalProfile, StudentRoster, User
 from .serializers import (
@@ -20,15 +17,6 @@ from .serializers import (
     PersonalProfileSerializer,
     VerifyEmailSerializer,
 )
-
-
-class SafeRefreshView(TokenRefreshView):
-    # A token whose user was deleted (e.g. after a DB reset) must read as 401, not crash with 500.
-    def post(self, request, *args, **kwargs):
-        try:
-            return super().post(request, *args, **kwargs)
-        except User.DoesNotExist:
-            raise InvalidToken("User no longer exists")
 
 
 def send_signup_email(user, verification):
@@ -84,6 +72,8 @@ def too_many_attempts(message):
 
 class RegisterView(generics.CreateAPIView):
     serializer_class = RegisterSerializer
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
     permission_classes = [permissions.AllowAny]
 
     def create(self, request, *args, **kwargs):
@@ -106,6 +96,8 @@ class RegisterView(generics.CreateAPIView):
 class ResendCodeView(APIView):
     """Sends a fresh sign-up code by email (default) or, when an SMS provider is connected, by text message."""
 
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
@@ -114,9 +106,8 @@ class ResendCodeView(APIView):
         email = serializer.validated_data["email"].strip().lower()
         channel = serializer.validated_data["channel"]
 
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
+        user = User.objects.filter(email=email).first()
+        if user is None or user.is_admin:
             return Response({"detail": "No registered account found with this LGU email."}, status=status.HTTP_404_NOT_FOUND)
         if user.is_email_verified:
             return Response({"detail": "This account is already verified. You can log in."}, status=status.HTTP_400_BAD_REQUEST)
@@ -140,6 +131,8 @@ class ResendCodeView(APIView):
 
 
 class VerifyEmailView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
@@ -148,9 +141,8 @@ class VerifyEmailView(APIView):
         email = serializer.validated_data["email"].lower()
         code = serializer.validated_data["code"]
 
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
+        user = User.objects.filter(email=email).first()
+        if user is None or user.is_admin:
             return Response({"detail": "Invalid email or code."}, status=status.HTTP_400_BAD_REQUEST)
 
         verification = user.verifications.filter(code=code).order_by("-created_at").first()
@@ -165,6 +157,8 @@ class VerifyEmailView(APIView):
 
 
 class ForgotPasswordView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
@@ -172,9 +166,8 @@ class ForgotPasswordView(APIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data["email"].strip().lower()
 
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
+        user = User.objects.filter(email=email).first()
+        if user is None or user.is_admin:  # the admin account is never reset by email and looks unregistered
             return Response(
                 {"detail": "No registered account found with this LGU email."},
                 status=status.HTTP_404_NOT_FOUND,
@@ -194,6 +187,8 @@ class ForgotPasswordView(APIView):
 
 
 class ResetPasswordView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
@@ -201,16 +196,15 @@ class ResetPasswordView(APIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data["email"].strip().lower()
         code = serializer.validated_data["code"].strip()
-        new_password = serializer.validated_data["new_password"]
+        new_password = serializer.validated_data.get("new_password")
 
         wrong_key = f"reset-wrong:{email}"
         wrong_count = cache.get(wrong_key, 0)
         if wrong_count >= settings.RESET_MAX_WRONG_CODES:
             return too_many_attempts(f"Too many wrong codes. Please wait {settings.RESET_WINDOW_MINUTES} minutes, then request a new code.")
 
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
+        user = User.objects.filter(email=email).first()
+        if user is None or user.is_admin:
             cache.set(wrong_key, wrong_count + 1, RESET_WINDOW_SECONDS)
             return Response(
                 {"detail": "Invalid email or reset code."},
@@ -226,10 +220,15 @@ class ResetPasswordView(APIView):
             )
         cache.delete(wrong_key)
 
+        if not new_password:
+            return Response({"detail": "Code verified."}, status=status.HTTP_200_OK)
+
         user.set_password(new_password)
         user.is_email_verified = True
         user.is_active = True
-        user.save(update_fields=["password", "is_email_verified", "is_active"])
+        user.session_version += 1  # signs out every device that used the old password
+        user.failed_logins, user.locked_until = 0, None
+        user.save(update_fields=["password", "is_email_verified", "is_active", "session_version", "failed_logins", "locked_until"])
 
         verification.delete()
 
@@ -237,19 +236,6 @@ class ResetPasswordView(APIView):
             {"detail": "Password has been successfully reset! You can now log in."},
             status=status.HTTP_200_OK,
         )
-
-
-class EmailVerifiedTokenObtainPairSerializer(TokenObtainPairSerializer):
-    def validate(self, attrs):
-        data = super().validate(attrs)
-        if not self.user.is_email_verified or not self.user.is_active:
-            raise AuthenticationFailed("Please verify your email before logging in.")
-        data["user"] = UserSerializer(self.user).data
-        return data
-
-
-class LoginView(TokenObtainPairView):
-    serializer_class = EmailVerifiedTokenObtainPairSerializer
 
 
 class MeView(generics.RetrieveAPIView):

@@ -4,6 +4,7 @@ export interface RideUser {
   id: number;
   email: string;
   full_name: string;
+  rating?: { average: number; count: number }; // how providers rated this student
 }
 
 export type JoinRequestStatus = "pending" | "accepted" | "declined";
@@ -32,6 +33,8 @@ export interface Ride {
   // True while this student has a live chat on the ride (driver with an accepted rider, or the accepted rider).
   chat_active?: boolean;
   pending_request_count?: number | null;
+  /** Detail only: the viewer already rated the driver of this finished ride. */
+  driver_rated?: boolean;
   created_at: string;
 }
 
@@ -46,6 +49,8 @@ export function formatTime12h(time: string): string {
 }
 
 export interface RideJoinRequest {
+  /** Driver view: this passenger was already rated for the finished ride. */
+  passenger_rated?: boolean;
   id: number;
   ride: number;
   requester: RideUser;
@@ -173,7 +178,7 @@ export async function declineRequest(requestId: number) {
 }
 
 export interface RideHistory {
-  scheduled: Ride[];
+  scheduled: (Ride & { ratings?: import("../../reports/data/reportsApi").RatingEntry[]; can_rate_provider?: boolean })[];
   realtime: {
     id: number;
     pickup: string;
@@ -183,6 +188,11 @@ export interface RideHistory {
     role: string;
     partner_name?: string;
     departure_time?: string;
+    source?: "ride" | "peer_lift";
+    partner_id?: number | null;
+    can_review?: boolean;
+    can_rate_provider?: boolean;
+    ratings?: import("../../reports/data/reportsApi").RatingEntry[];
   }[];
 }
 export async function listRideHistory() {

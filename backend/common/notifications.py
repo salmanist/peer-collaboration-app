@@ -64,7 +64,7 @@ def notify(recipient, verb, target=None, title="Update"):
             if model_name == "tutorprofile":
                 action_url = "/(app)/tutoring/profile/setup"
             elif model_name == "tutoringsession" and pk:
-                action_url = f"/(app)/tutoring/chat/{pk}"
+                action_url = "/(app)/tutoring/sessions/mine"
             else:
                 action_url = "/(app)/tutoring"
         elif app_label in {"lost_and_found", "lostfound"}:
@@ -95,18 +95,18 @@ def notify(recipient, verb, target=None, title="Update"):
     )
 
 
-def notify_admins(title, message, sender=None):
-    """Send an in-app notification to all platform administrators pointing to Admin Center."""
+def notify_admins(title, message, sender=None, tab="", sub=""):
+    """Send an in-app notification to all platform administrators pointing to Admin Center.
+    `tab`/`sub` deep-link to the Admin Center module (and sub-tab) holding the request."""
     from django.db.models import Q
     from accounts.models import User
     from apps.notifications.models import create_user_notification
 
-    admins = User.objects.filter(
-        Q(role=User.Role.ADMIN)
-        | Q(is_staff=True)
-        | Q(is_superuser=True)
-        | Q(email__in=User.ADMIN_EMAILS)
-    ).distinct()
+    action_url = "/(app)/admin"
+    if tab:
+        action_url += f"?tab={tab}" + (f"&sub={sub}" if sub else "")
+
+    admins = User.objects.filter(role=User.Role.ADMIN, is_active=True)
     for admin_user in admins:
         if sender is not None and admin_user.pk == getattr(sender, "pk", None):
             continue
@@ -118,7 +118,7 @@ def notify_admins(title, message, sender=None):
                 priority="high",
                 sender=sender,
                 category="admin",
-                action_url="/(app)/admin",
+                action_url=action_url,
             )
         except Exception:
             pass

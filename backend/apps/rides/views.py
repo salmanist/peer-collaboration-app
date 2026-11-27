@@ -152,7 +152,7 @@ class RideHistoryView(APIView):
             Q(join_requests__requester=request.user, join_requests__status=RideJoinRequest.Status.ACCEPTED) |
             Q(offerer=request.user, join_requests__status=RideJoinRequest.Status.ACCEPTED) |
             Q(offerer=request.user, status__in=[Ride.Status.COMPLETED, Ride.Status.IN_PROGRESS])
-        ).distinct().select_related("offerer").prefetch_related("join_requests__requester").order_by("-departure_date", "-departure_time")
+        ).distinct().select_related("offerer").prefetch_related("join_requests__requester").order_by("-created_at")
 
         # Peer Realtime rides where user travelled (accepted or completed)
         realtime_peers = PeerRideRequest.objects.filter(
@@ -160,8 +160,12 @@ class RideHistoryView(APIView):
             Q(status__in=[PeerRideRequest.Status.ACCEPTED, PeerRideRequest.Status.COMPLETED])
         ).select_related("poster", "responder").order_by("-created_at")
 
+        from apps.reports.ratings import ratings_map
+
+        peer_list = list(realtime_peers)
+        peer_ratings = ratings_map("peer_lift", [r.id for r in peer_list], viewer=request.user)
         realtime_list = []
-        for ride in realtime_peers:
+        for ride in peer_list:
             is_poster = ride.poster_id == request.user.id
             partner = ride.responder if is_poster else ride.poster
             partner_name = (partner.full_name or partner.email) if partner else "Campus Peer"
@@ -173,6 +177,11 @@ class RideHistoryView(APIView):
                 "status": ride.status,
                 "created_at": ride.created_at,
                 "role": role,
+                "source": "peer_lift",
+                "partner_id": partner.id if partner else None,
+                "can_review": role == "Offered Lift" and ride.status == PeerRideRequest.Status.COMPLETED,
+                "can_rate_provider": role == "Passenger" and ride.status == PeerRideRequest.Status.COMPLETED,
+                "ratings": peer_ratings[ride.id] if ride.status == PeerRideRequest.Status.COMPLETED else [],
                 "partner_name": partner_name,
                 "departure_time": ride.departure_time,
             })
@@ -182,7 +191,9 @@ class RideHistoryView(APIView):
             (Q(rider=request.user) | Q(driver=request.user)) &
             Q(status__in=["accepted", "in_progress", "completed"])
         ).select_related("rider", "driver").order_by("-created_at")
-        for ride in legacy_realtime:
+        legacy_list = list(legacy_realtime)
+        legacy_ratings = ratings_map("ride", [r.id for r in legacy_list], viewer=request.user)
+        for ride in legacy_list:
             is_driver = ride.driver_id == request.user.id
             partner = ride.rider if is_driver else ride.driver
             partner_name = (partner.full_name or partner.email) if partner else "Campus Driver"
@@ -193,12 +204,29 @@ class RideHistoryView(APIView):
                 "status": ride.status,
                 "created_at": ride.created_at,
                 "role": "Driver" if is_driver else "Passenger",
+                "source": "ride",
+                "partner_id": partner.id if partner else None,
+                "can_review": is_driver and ride.status == "completed",
+                "can_rate_provider": (not is_driver) and ride.status == "completed",
+                "ratings": legacy_ratings[ride.id] if ride.status == "completed" else [],
                 "partner_name": partner_name,
                 "departure_time": "Completed",
             })
 
+        realtime_list.sort(key=lambda r: r["created_at"], reverse=True)  # newest created first
+        scheduled_list = list(scheduled)
+        scheduled_data = RideSerializer(scheduled_list, many=True, context={"request": request}).data
+        scheduled_ratings = ratings_map("scheduled_ride", [r.id for r in scheduled_list], viewer=request.user)
+        accepted_ids = set(
+            RideJoinRequest.objects.filter(requester=request.user, status=RideJoinRequest.Status.ACCEPTED).values_list("ride_id", flat=True)
+        )
+        for ride, row in zip(scheduled_list, scheduled_data):
+            done = ride.status == Ride.Status.COMPLETED
+            row["ratings"] = scheduled_ratings[ride.id] if done else []
+            row["can_rate_provider"] = done and ride.offerer_id != request.user.id and ride.id in accepted_ids
+            row["can_review_passengers"] = done and ride.offerer_id == request.user.id
         return Response({
-            "scheduled": RideSerializer(scheduled, many=True, context={"request": request}).data,
+            "scheduled": scheduled_data,
             "realtime": realtime_list,
         })
 
@@ -223,6 +251,15 @@ class RideDetailView(generics.RetrieveAPIView):
     def get_queryset(self):
         expire_stale_rides()
         return Ride.objects.select_related("offerer")
+
+    def retrieve(self, request, *args, **kwargs):
+        response = super().retrieve(request, *args, **kwargs)
+        from apps.reports.models import ProviderReview
+
+        response.data["driver_rated"] = ProviderReview.objects.filter(
+            source="scheduled_ride", source_id=response.data["id"], reviewer=request.user
+        ).exists()
+        return response
 
 
 class MyRidesView(generics.ListAPIView):
@@ -307,6 +344,8 @@ class RideCompleteView(APIView):
         ride.completed_at = timezone.now()
         ride.save(update_fields=["status", "completed_at"])
         broadcast_closed(ride)  # ending the ride closes every chat of this ride
+        for accepted in ride.join_requests.filter(status=RideJoinRequest.Status.ACCEPTED).select_related("requester"):
+            notify(accepted.requester, f"Your ride to {ride.destination} has ended. Tap to rate your driver.", target=ride)
 
         return Response(RideSerializer(ride, context={"request": request}).data)
 
@@ -352,7 +391,16 @@ class RideJoinRequestListView(generics.ListAPIView):
         ride = get_object_or_404(Ride, pk=self.kwargs["pk"])
         if ride.offerer != request.user:
             return Response({"detail": "Only the offerer can view join requests."}, status=status.HTTP_403_FORBIDDEN)
-        return super().list(request, *args, **kwargs)
+        response = super().list(request, *args, **kwargs)
+        from apps.reports.models import StudentReview
+
+        rated = set(StudentReview.objects.filter(
+            source="scheduled_ride", source_id=ride.pk, reviewer=request.user
+        ).values_list("student_id", flat=True))
+        rows = response.data["results"] if isinstance(response.data, dict) else response.data
+        for row in rows:
+            row["passenger_rated"] = row["requester"]["id"] in rated
+        return response
 
 
 class RideJoinRequestAcceptView(APIView):

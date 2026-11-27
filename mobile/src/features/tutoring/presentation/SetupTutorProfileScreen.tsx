@@ -15,6 +15,7 @@ import {
   Switch,
   View,
 } from "react-native";
+import * as DocumentPicker from "expo-document-picker";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -25,6 +26,7 @@ import { useDataStore } from "../../../core/store/DataStoreContext";
 import {
   createTutorProfile,
   deleteMyTutorProfile,
+  deleteTutorProofDocument,
   fetchAcademicCourses,
   fetchMyTutorProfile,
   fetchSkillTopics,
@@ -38,9 +40,12 @@ import {
   SKILL_CATEGORIES,
   type AcademicCourse,
   type ProfileType,
+  type ProofFile,
   type SkillTopic,
   type TutorProfile,
 } from "../tutoring";
+import { useOneTimeNotice } from "../../../core/ui/useOneTimeNotice";
+import { uploadErrorMessage } from "../../../core/network/errorMessage";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
 
 export function SetupTutorProfileScreen() {
@@ -67,6 +72,8 @@ export function SetupTutorProfileScreen() {
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [availability, setAvailability] = useState("");
   const [isActive, setIsActive] = useState(true);
+  const [proofFiles, setProofFiles] = useState<ProofFile[]>([]);
+  const [proofLinks, setProofLinks] = useState<string[]>([""]);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -103,20 +110,31 @@ export function SetupTutorProfileScreen() {
     }
   };
 
-  const confirmStopBeingTutor = () => {
-    const message =
-      "This deletes your tutor profile and rating, cancels your upcoming sessions as a tutor and returns you to a normal student. You can become a tutor again later.";
-    if (Platform.OS === "web") {
-      if (window.confirm(`Stop being a tutor?
+  const isPending = existingProfile?.verification_status === "pending";
+  // One-time notices: shown for 5 seconds the first time the tutor opens this screen after the event, then hidden.
+  const approvedNoticeKey =
+    existingProfile && existingProfile.verification_status === "approved" && !existingProfile.admin_suspended
+      ? `tutor_approved_${existingProfile.id}_${existingProfile.reviewed_at ?? "legacy"}`
+      : null;
+  const liftedNoticeKey =
+    existingProfile && !existingProfile.admin_suspended && existingProfile.suspension_lifted_at
+      ? `tutor_unsuspended_${existingProfile.id}_${existingProfile.suspension_lifted_at}`
+      : null;
+  const showLiftedNotice = useOneTimeNotice(liftedNoticeKey);
+  const showApprovedNotice = useOneTimeNotice(approvedNoticeKey);
 
-${message}`)) void stopBeingTutor();
-    } else {
-      Alert.alert("Stop being a tutor?", message, [
-        { text: "Keep my profile", style: "cancel" },
-        { text: "Stop being a tutor", style: "destructive", onPress: () => void stopBeingTutor() },
-      ]);
-    }
+  const confirmStopBeingTutor = () => {
+    const title = isPending ? "Cancel your request?" : "Stop being a tutor?";
+    const message = isPending
+      ? "This withdraws your tutor application and removes it from the admin's review list. You can apply again later."
+      : "This deletes your tutor profile and rating, cancels your upcoming sessions as a tutor and returns you to a normal student. You can become a tutor again later.";
+    Alert.alert(title, message, [
+      { text: isPending ? "Keep my request" : "Keep my profile", style: "cancel" },
+      { text: isPending ? "Cancel request" : "Stop being a tutor", style: "destructive", onPress: () => void stopBeingTutor() },
+    ]);
   };
+
+  const showMessage = (title: string, message: string) => Alert.alert(title, message);
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -161,6 +179,7 @@ ${message}`)) void stopBeingTutor();
           setSelectedSkills(profile.skills || []);
           setAvailability(profile.availability || "");
           setIsActive(profile.is_active);
+          setProofLinks(profile.proof_links?.length ? profile.proof_links : [""]);
         }
       })
       .catch(() => {
@@ -285,6 +304,43 @@ ${message}`)) void stopBeingTutor();
     [selectedSkills],
   );
 
+  const pickProofFiles = async () => {
+    const result = await DocumentPicker.getDocumentAsync({
+      multiple: true,
+      type: ["application/pdf", "image/jpeg", "image/png"],
+    });
+    if (result.canceled) return;
+    const problems: string[] = [];
+    const picked: ProofFile[] = [];
+    for (const a of result.assets) {
+      if (!/\.(pdf|jpe?g|png)$/i.test(a.name)) problems.push(`${a.name}: only PDF, JPG or PNG files are allowed.`);
+      else if (a.size != null && a.size > 10 * 1024 * 1024) problems.push(`${a.name}: larger than 10MB.`);
+      else picked.push({ uri: a.uri, name: a.name, mimeType: a.mimeType, file: a.file });
+    }
+    const room = 10 - proofFiles.length;
+    if (picked.length > room) problems.push(`You can attach at most 10 files; ${picked.length - room} not added.`);
+    setProofFiles((prev) => [...prev, ...picked.slice(0, Math.max(room, 0))]);
+    if (problems.length) showMessage("Some files weren't added", problems.join(" "));
+  };
+
+  const removeSubmittedDocument = (id: number) => {
+    Alert.alert("Remove this certificate?", "Removing a submitted file sends your profile back to the admin for approval.", [
+      { text: "Keep it", style: "cancel" },
+      {
+        text: "Remove",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await deleteTutorProofDocument(id);
+            setExistingProfile(await fetchMyTutorProfile());
+          } catch (err: any) {
+            showMessage("Couldn't remove the file", uploadErrorMessage(err, "Please try again."));
+          }
+        },
+      },
+    ]);
+  };
+
   const handleSave = async () => {
     if (!headline.trim()) {
       setErrorMsg("Please provide a headline (e.g. 'Senior CS student | DSA & OOP tutor').");
@@ -299,10 +355,18 @@ ${message}`)) void stopBeingTutor();
       return;
     }
 
+    const links = proofLinks.map((l) => l.trim()).filter(Boolean);
+    const needsProof = !existingProfile || existingProfile.verification_status === "rejected";
+    if (needsProof && !proofFiles.length && !links.length && !existingProfile?.documents?.length) {
+      setErrorMsg("Please upload at least one certificate or add a proof link so an admin can verify you.");
+      return;
+    }
+
     setIsSaving(true);
     setErrorMsg(null);
 
     const payload = {
+      proof_links: links,
       profile_type: profileType,
       headline: headline.trim(),
       bio: bio.trim(),
@@ -316,17 +380,18 @@ ${message}`)) void stopBeingTutor();
 
     try {
       if (existingProfile) {
-        await updateTutorProfile(existingProfile.id, payload);
-        Alert.alert("Success", "Your tutor profile has been updated!");
+        await updateTutorProfile(existingProfile.id, payload, proofFiles);
+        showMessage("Applied for tutor successfully", "Your profile was sent to the admin for approval again. You'll be notified of the decision.");
       } else {
-        await createTutorProfile(payload);
-        Alert.alert("Registration Complete!", "You are now registered as an active campus tutor.");
+        await createTutorProfile(payload, proofFiles);
+        showMessage("Applied for tutor successfully", "An admin will review your proof. You'll be notified once it is approved or rejected.");
       }
       await pollSummary();
       router.replace("/(app)/tutoring");
     } catch (err: any) {
-      const msg = err.response?.data?.detail || "Failed to save tutor profile. Please try again.";
+      const msg = uploadErrorMessage(err, "Failed to save tutor profile. Please try again.");
       setErrorMsg(msg);
+      showMessage("Couldn't submit your application", msg);
     } finally {
       setIsSaving(false);
     }
@@ -382,11 +447,43 @@ ${message}`)) void stopBeingTutor();
         ]}
       >
 
-        {existingProfile && existingProfile.is_approved === false ? (
+        {existingProfile?.admin_suspended ? (
+          <View style={styles.errorBanner}>
+            <MaterialCommunityIcons name="account-cancel-outline" size={18} color={appColors.red700} style={{ marginRight: 8 }} />
+            <Text style={styles.errorText}>
+              Your tutor profile was disabled by an administrator and is hidden from students: {existingProfile.suspension_reason || "No reason given."} Only an administrator can lift this.
+            </Text>
+          </View>
+        ) : null}
+
+        {showLiftedNotice ? (
+          <View style={[styles.errorBanner, { backgroundColor: "#ECFDF5", borderColor: "#10B981" }]}>
+            <MaterialCommunityIcons name="account-check-outline" size={18} color="#047857" style={{ marginRight: 8 }} />
+            <Text style={[styles.errorText, { color: "#065F46" }]}>
+              Your tutor profile was re-enabled. It is visible to students again.
+            </Text>
+          </View>
+        ) : null}
+
+        {existingProfile?.verification_status === "rejected" ? (
+          <View style={styles.errorBanner}>
+            <MaterialCommunityIcons name="close-circle-outline" size={18} color={appColors.red700} style={{ marginRight: 8 }} />
+            <Text style={styles.errorText}>
+              Application rejected: {existingProfile.rejection_reason || "No reason given."} Update your proof below and save to reapply.
+            </Text>
+          </View>
+        ) : existingProfile && existingProfile.is_approved === false ? (
           <View style={[styles.errorBanner, { backgroundColor: "#FEF3C7", borderColor: "#F59E0B" }]}>
             <MaterialCommunityIcons name="clock-outline" size={18} color="#B45309" style={{ marginRight: 8 }} />
             <Text style={[styles.errorText, { color: "#92400E" }]}>
-              Pending Admin Approval: Your tutor profile will appear in student search once an administrator approves it.
+              You have already applied for tutor. Your application is pending admin approval; your profile will appear in student search once it is approved.
+            </Text>
+          </View>
+        ) : showApprovedNotice ? (
+          <View style={[styles.errorBanner, { backgroundColor: "#ECFDF5", borderColor: "#10B981" }]}>
+            <MaterialCommunityIcons name="check-circle-outline" size={18} color="#047857" style={{ marginRight: 8 }} />
+            <Text style={[styles.errorText, { color: "#065F46" }]}>
+              You have already applied for tutor and are approved. If you edit your profile, it will be sent to the admin for approval again.
             </Text>
           </View>
         ) : null}
@@ -562,6 +659,51 @@ ${message}`)) void stopBeingTutor();
           />
         </View>
 
+        {/* Proof of expertise (reviewed by an admin) */}
+        <View style={styles.formGroup}>
+          <Text style={styles.label}>Proof of expertise</Text>
+          <Text style={styles.switchSub}>Certificates, transcript or degree (PDF/JPG/PNG, up to 10 files, 10MB each) and/or links (Coursera, LinkedIn, GitHub).</Text>
+          {existingProfile?.documents?.map((d) => (
+            <View key={d.id} style={{ flexDirection: "row", alignItems: "center", marginTop: 8 }}>
+              <MaterialCommunityIcons name="file-check-outline" size={18} color={appColors.primary} style={{ marginRight: 6 }} />
+              <Text style={[styles.switchSub, { flex: 1 }]} numberOfLines={1}>{d.title || "Document"} (submitted)</Text>
+              <Pressable onPress={() => removeSubmittedDocument(d.id)} hitSlop={8}>
+                <MaterialCommunityIcons name="close-circle" size={18} color={appColors.textMuted} />
+              </Pressable>
+            </View>
+          ))}
+          {proofFiles.map((f, i) => (
+            <View key={`${f.name}-${i}`} style={{ flexDirection: "row", alignItems: "center", marginTop: 8 }}>
+              <MaterialCommunityIcons name="file-outline" size={18} color={appColors.textSecondary} style={{ marginRight: 6 }} />
+              <Text style={[styles.switchSub, { flex: 1 }]} numberOfLines={1}>{f.name}</Text>
+              <Pressable onPress={() => setProofFiles((prev) => prev.filter((_, j) => j !== i))}>
+                <MaterialCommunityIcons name="close-circle" size={18} color={appColors.textMuted} />
+              </Pressable>
+            </View>
+          ))}
+          <Pressable style={[styles.textInput, { marginTop: 10, flexDirection: "row", alignItems: "center" }]} onPress={pickProofFiles}>
+            <MaterialCommunityIcons name="paperclip" size={18} color={appColors.primary} style={{ marginRight: 8 }} />
+            <Text style={{ color: appColors.primary, fontWeight: "600" }}>Attach certificates</Text>
+          </Pressable>
+          {proofLinks.map((link, i) => (
+            <TextInput
+              key={i}
+              style={[styles.textInput, { marginTop: 8 }]}
+              value={link}
+              onChangeText={(v) => setProofLinks((prev) => prev.map((l, j) => (j === i ? v : l)))}
+              placeholder="https://... (certificate or portfolio link)"
+              placeholderTextColor={appColors.textMuted}
+              autoCapitalize="none"
+              keyboardType="url"
+            />
+          ))}
+          {proofLinks.length < 5 && (
+            <Pressable onPress={() => setProofLinks((prev) => [...prev, ""])} style={{ marginTop: 8 }}>
+              <Text style={{ color: appColors.primary, fontWeight: "600" }}>+ Add another link</Text>
+            </Pressable>
+          )}
+        </View>
+
         {/* Profile Active Toggle */}
         <View style={styles.formGroup}>
           <View style={styles.switchRow}>
@@ -570,8 +712,9 @@ ${message}`)) void stopBeingTutor();
               <Text style={styles.switchSub}>Allow other LGU students to find and book you</Text>
             </View>
             <Switch
-              value={isActive}
+              value={existingProfile?.admin_suspended ? false : isActive}
               onValueChange={setIsActive}
+              disabled={Boolean(existingProfile?.admin_suspended)}
               trackColor={{ false: appColors.border, true: appColors.primary }}
               thumbColor={isActive ? appColors.gold : appColors.neutral100}
             />
@@ -580,15 +723,15 @@ ${message}`)) void stopBeingTutor();
 
         {/* Save Button */}
         <Pressable
-          style={[styles.saveButton, isSaving && styles.saveButtonDisabled]}
+          style={[styles.saveButton, (isSaving || isPending) && styles.saveButtonDisabled]}
           onPress={handleSave}
-          disabled={isSaving}
+          disabled={isSaving || isPending}
         >
           {isSaving ? (
             <ActivityIndicator color={appColors.text} />
           ) : (
             <Text style={styles.saveButtonText}>
-              {existingProfile ? "Save Profile Changes" : "Publish Tutor Profile"}
+              {existingProfile?.verification_status === "approved" ? "Save & Submit" : "Apply for Tutor"}
             </Text>
           )}
         </Pressable>
@@ -605,7 +748,7 @@ ${message}`)) void stopBeingTutor();
             ) : (
               <>
                 <MaterialCommunityIcons name="account-remove-outline" size={18} color={appColors.danger} />
-                <Text style={styles.stopTutorText}>Stop being a tutor</Text>
+                <Text style={styles.stopTutorText}>{isPending ? "Cancel Request" : "Stop being a tutor"}</Text>
               </>
             )}
           </Pressable>
@@ -1215,7 +1358,7 @@ const styles = StyleSheet.create({
   },
   stopTutorText: { color: appColors.danger, fontSize: 15, fontWeight: "800" },
   saveButtonDisabled: {
-    opacity: 0.6,
+    opacity: 0.4,
   },
   saveButtonText: {
     color: appColors.black,

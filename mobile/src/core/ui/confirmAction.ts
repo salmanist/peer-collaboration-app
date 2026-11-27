@@ -1,4 +1,6 @@
-import { Alert, Platform } from "react-native";
+import { Alert } from "react-native";
+
+import "./appDialog"; // makes Alert.alert render the in-app themed dialog on web
 
 export function confirmAction(
   title: string,
@@ -7,18 +9,12 @@ export function confirmAction(
   confirmLabel = "Confirm",
   destructive = false,
 ) {
-  if (Platform.OS === "web") {
-    if (window.confirm(`${title}\n\n${message}`)) {
-      void onConfirm();
-    }
-  } else {
-    Alert.alert(title, message, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: confirmLabel,
-        style: destructive ? "destructive" : "default",
-        onPress: () => void onConfirm(),
-      },
-    ]);
-  }
+  Alert.alert(title, message, [
+    { text: "Cancel", style: "cancel" },
+    {
+      text: confirmLabel,
+      style: destructive ? "destructive" : "default",
+      onPress: () => void onConfirm(),
+    },
+  ]);
 }

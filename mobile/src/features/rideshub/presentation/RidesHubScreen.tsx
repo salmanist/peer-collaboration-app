@@ -229,6 +229,14 @@ export default function RidesHubScreen() {
         iconColor: appColors.gold,
         onPress: () => router.push("/(app)/rides/history" as any),
       },
+      {
+        key: "driver_profile",
+        label: "Driver Profile",
+        subtitle: "Apply as a driver, check approval status",
+        icon: "steering",
+        iconColor: appColors.primary,
+        onPress: () => router.push("/(app)/ondemand/settings" as any),
+      },
     ],
     [],
   );

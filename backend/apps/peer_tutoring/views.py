@@ -13,17 +13,20 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .meeting_links import MESSAGE as MEETING_LINK_MESSAGE, clean_meeting_link
 from .models import (
     AcademicCourse,
     CollaborationRequest,
     SessionReview,
     SkillTopic,
     TutorProfile,
+    TutorProofDocument,
     TutoringChatMessage,
     TutoringSession,
 )
 from apps.notifications.models import create_user_notification
 from common.notifications import notify_admins
+from .cleanup import cancel_upcoming_tutor_sessions
 from .permissions import IsCollaborationCreator, IsProfileOwner, IsSessionParticipant
 from .serializers import (
     AcademicCourseSerializer,
@@ -37,30 +40,36 @@ from .serializers import (
 )
 
 
-def auto_complete_expired_sessions():
-    """
-    Auto-complete sessions that passed scheduled_at + duration + 30 mins grace period.
-    """
-    now = timezone.now()
-    expired_sessions = TutoringSession.objects.filter(
-        status__in=[TutoringSession.Status.ACCEPTED, TutoringSession.Status.PENDING],
-        scheduled_at__lte=now,
+from .lifecycle import auto_complete_expired_sessions, start_window  # noqa: E402
+
+
+def save_proof_files(profile, request):
+    for f in request.FILES.getlist("documents"):
+        TutorProofDocument.objects.create(profile=profile, file=f, title=f.name[:255])
+
+
+def resubmit_for_review(profile, request):
+    """Any edit by the tutor sends the profile back to the admin queue (rejected or approved -> pending)
+    and always notifies admins, even if it was already pending."""
+    was_pending = profile.verification_status == TutorProfile.VerificationStatus.PENDING
+    if not was_pending:
+        profile.verification_status = TutorProfile.VerificationStatus.PENDING
+        profile.rejection_reason = ""
+        profile.is_approved = False
+        profile.save(update_fields=["verification_status", "rejection_reason", "is_approved", "updated_at"])
+    who = request.user.full_name or request.user.email
+    notify_admins(
+        "Tutor Application Updated - Review Needed" if was_pending else "Tutor Profile Updated - Review Needed",
+        f"{who} updated their tutor {'application' if was_pending else 'profile and needs re-approval'}. Tap to review.",
+        sender=request.user,
+        tab="tutoring",
+        sub="tutors",
     )
-    to_complete = []
-    for s in expired_sessions:
-        duration = s.duration_minutes or 60
-        cutoff = s.scheduled_at + timedelta(minutes=duration + 30)
-        if now >= cutoff:
-            to_complete.append(s.id)
-    if to_complete:
-        TutoringSession.objects.filter(id__in=to_complete).update(
-            status=TutoringSession.Status.COMPLETED,
-            updated_at=now,
-        )
 
 
 class TutorProfileListCreateView(generics.ListCreateAPIView):
     serializer_class = TutorProfileSerializer
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
     permission_classes = [permissions.IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = {
@@ -143,16 +152,20 @@ class TutorProfileListCreateView(generics.ListCreateAPIView):
     def perform_create(self, serializer):
         if TutorProfile.objects.filter(user=self.request.user).exists():
             raise ValidationError({"detail": "You already have a tutor/mentor profile. Use update instead."})
-        serializer.save(user=self.request.user)
+        profile = serializer.save(user=self.request.user)
+        save_proof_files(profile, self.request)
         notify_admins(
             "New Tutor Request in Admin Center",
             f"{self.request.user.full_name or self.request.user.email} applied to become a peer tutor. Tap to review.",
             sender=self.request.user,
+            tab="tutoring",
+            sub="tutors",
         )
 
 
 class TutorProfileDetailView(generics.RetrieveUpdateAPIView):
     serializer_class = TutorProfileSerializer
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
     permission_classes = [permissions.IsAuthenticated]
     queryset = TutorProfile.objects.select_related("user").all()
 
@@ -161,9 +174,31 @@ class TutorProfileDetailView(generics.RetrieveUpdateAPIView):
         if request.method in ["PUT", "PATCH"] and obj.user_id != request.user.id:
             raise PermissionDenied("You can only edit your own tutor profile.")
 
+    def perform_update(self, serializer):
+        profile = serializer.save()
+        save_proof_files(profile, self.request)
+        resubmit_for_review(profile, self.request)
+
+
+class TutorProofDocumentDeleteView(APIView):
+    """Owner removes one of their submitted certificates; counts as an edit, so the profile goes back to review."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def delete(self, request, pk):
+        doc = get_object_or_404(TutorProofDocument.objects.select_related("profile"), pk=pk, profile__user=request.user)
+        profile = doc.profile
+        if profile.documents.count() <= 1 and not profile.proof_links:
+            raise ValidationError({"detail": "Keep at least one certificate or proof link, or add a link first."})
+        doc.file.delete(save=False)
+        doc.delete()
+        resubmit_for_review(profile, request)
+        return Response(status=204)
+
 
 class MyTutorProfileView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = TutorProfileSerializer
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
     permission_classes = [permissions.IsAuthenticated]
 
     def get_object(self):
@@ -172,29 +207,18 @@ class MyTutorProfileView(generics.RetrieveUpdateDestroyAPIView):
             raise Http404("You have not set up a tutor profile yet.")
         return profile
 
+    def perform_update(self, serializer):
+        profile = serializer.save()
+        save_proof_files(profile, self.request)
+        resubmit_for_review(profile, self.request)
+
     def perform_destroy(self, instance):
         """Stop being a tutor: the profile (and its rating summary) is deleted and the student goes back to
         a plain learner. Upcoming sessions they were due to teach are cancelled and the learners told;
         finished sessions and the reviews people left stay as history."""
         user = self.request.user
         with transaction.atomic():
-            upcoming = TutoringSession.objects.select_related("learner").filter(
-                tutor=user,
-                status__in=[TutoringSession.Status.PENDING, TutoringSession.Status.ACCEPTED],
-                scheduled_at__gt=timezone.now(),
-            )
-            for session in upcoming:
-                session.status = TutoringSession.Status.CANCELLED
-                session.save(update_fields=["status", "updated_at"])
-                create_user_notification(
-                    recipient=session.learner,
-                    title="Tutoring session cancelled",
-                    message=f"{user.full_name} is no longer a tutor, so your {session.subject_or_skill} session was cancelled.",
-                    priority="high",
-                    sender=user,
-                    category="sessions",
-                    action_url="/(app)/tutoring/sessions/mine",
-                )
+            cancel_upcoming_tutor_sessions(user, "they stopped being a tutor")
             instance.delete()
 
 
@@ -241,7 +265,7 @@ class TutoringSessionListCreateView(generics.ListCreateAPIView):
                 priority="high",
                 sender=self.request.user,
                 category="sessions",
-                action_url="/(app)/tutoring/sessions/mine",
+                action_url="/(app)/tutoring/sessions/mine?tab=tutor",
             )
         except Exception:
             pass
@@ -271,15 +295,80 @@ class TutoringSessionStatusUpdateView(generics.UpdateAPIView):
         new_status = request.data.get("status")
         user_id = request.user.id
 
-        if new_status in [TutoringSession.Status.ACCEPTED, TutoringSession.Status.DECLINED]:
+        auto_complete_expired_sessions()
+        session.refresh_from_db()
+        S = TutoringSession.Status
+
+        if new_status == "started":
+            # Not a status: records that the session really began. Tutor or learner, inside the start window.
+            if user_id not in {session.tutor_id, session.learner_id}:
+                raise PermissionDenied("Only the tutor or the learner can start the session.")
+            if session.status != S.ACCEPTED:
+                raise ValidationError({"detail": "Only an accepted session can be started."})
+            if session.started_at:
+                raise ValidationError({"detail": "This session has already been started."})
+            if session.meeting_mode == TutoringSession.MeetingMode.ONLINE and not session.meeting_link:
+                raise ValidationError({"detail": "Add a Google Meet, Zoom or Discord link before starting the session."})
+            opens, closes = start_window(session)
+            now = timezone.now()
+            if now < opens:
+                raise ValidationError({"detail": "You can start the session 15 minutes before its scheduled time."})
+            if now > closes:
+                raise ValidationError({"detail": "This session is too old to start."})
+            session.started_at = now
+            session.save(update_fields=["started_at", "updated_at"])
+            try:
+                create_user_notification(
+                    recipient=session.learner if user_id == session.tutor_id else session.tutor,
+                    title="Your tutoring session has started",
+                    message=f"{request.user.full_name} started your {session.subject_or_skill} session. Open the chat to join.",
+                    priority="high", sender=request.user, category="sessions",
+                    action_url="/(app)/tutoring/sessions/mine",
+                )
+            except Exception:
+                pass
+            return Response(TutoringSessionSerializer(session).data)
+
+        if new_status == "meeting_link":
+            if user_id not in {session.tutor_id, session.learner_id}:
+                raise PermissionDenied("Only session participants can add the meeting link.")
+            if session.meeting_mode != TutoringSession.MeetingMode.ONLINE:
+                raise ValidationError({"detail": "Only online sessions have a meeting link."})
+            if session.status != S.ACCEPTED or session.started_at:
+                raise ValidationError({"detail": "The link can only be changed before an accepted session starts."})
+            link = clean_meeting_link(request.data.get("meeting_link"))
+            if link is None:
+                raise ValidationError({"detail": MEETING_LINK_MESSAGE})
+            session.meeting_link = link
+            session.save(update_fields=["meeting_link", "updated_at"])
+            other = session.learner if user_id == session.tutor_id else session.tutor
+            try:
+                create_user_notification(
+                    recipient=other, title="Meeting link added",
+                    message=f"{request.user.full_name} added the meeting link for your {session.subject_or_skill} session.",
+                    priority="high", sender=request.user, category="sessions", action_url="/(app)/tutoring/sessions/mine",
+                )
+            except Exception:
+                pass
+            return Response(TutoringSessionSerializer(session).data)
+
+        if new_status in [S.ACCEPTED, S.DECLINED]:
             if session.tutor_id != user_id:
                 raise PermissionDenied("Only the tutor can accept or decline this session request.")
-        elif new_status == TutoringSession.Status.CANCELLED:
+            if session.status != S.PENDING:
+                raise ValidationError({"detail": "This request has already been answered or has expired."})
+        elif new_status == S.CANCELLED:
             if user_id not in {session.tutor_id, session.learner_id}:
                 raise PermissionDenied("Only session participants can cancel this session.")
-        elif new_status == TutoringSession.Status.COMPLETED:
+            if session.status not in [S.PENDING, S.ACCEPTED] or session.started_at:
+                raise ValidationError({"detail": "This session can no longer be cancelled."})
+        elif new_status == S.COMPLETED:
             if user_id not in {session.tutor_id, session.learner_id}:
                 raise PermissionDenied("Only session participants can complete this session.")
+            if session.status != S.ACCEPTED:
+                raise ValidationError({"detail": "Only an accepted session can be completed."})
+            if not session.started_at:
+                raise ValidationError({"detail": "The session has not been started yet. The tutor must press Start session first."})
         else:
             raise ValidationError({"detail": "Invalid status transition."})
 
@@ -296,7 +385,7 @@ class TutoringSessionStatusUpdateView(generics.UpdateAPIView):
                     priority="high",
                     sender=request.user,
                     category="sessions",
-                    action_url=f"/(app)/tutoring/chat/{session.id}",
+                    action_url="/(app)/tutoring/sessions/mine",
                 )
             elif new_status == TutoringSession.Status.DECLINED:
                 create_user_notification(
@@ -326,7 +415,7 @@ class TutoringSessionStatusUpdateView(generics.UpdateAPIView):
                     priority="normal",
                     sender=request.user,
                     category="sessions",
-                    action_url=f"/(app)/tutoring/chat/{session.id}",
+                    action_url="/(app)/tutoring/sessions/mine",
                 )
         except Exception:
             pass

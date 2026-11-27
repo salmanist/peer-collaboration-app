@@ -8,6 +8,7 @@ import type {
   CreateTutoringSessionPayload,
   CreateTutorProfilePayload,
   PaginatedResponse,
+  ProofFile,
   SessionReview,
   SessionStatus,
   SkillTopic,
@@ -88,9 +89,30 @@ export async function fetchMyTutorProfile() {
   }
 }
 
-export async function createTutorProfile(payload: CreateTutorProfilePayload) {
-  const { data } = await apiClient.post<TutorProfile>("/tutoring/tutors/", payload);
+// Profile + proof is sent as multipart so certificates can be attached. List fields go as JSON strings.
+function buildTutorForm(payload: Partial<CreateTutorProfilePayload>, files: ProofFile[]) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(payload)) {
+    if (value === undefined || value === null) continue;
+    form.append(key, Array.isArray(value) ? JSON.stringify(value) : String(value));
+  }
+  for (const f of files) {
+    if (Platform.OS === "web" && f.file) {
+      form.append("documents", f.file, f.name);
+    } else {
+      form.append("documents", { uri: f.uri, name: f.name, type: f.mimeType ?? "application/octet-stream" } as unknown as Blob);
+    }
+  }
+  return form;
+}
+
+export async function createTutorProfile(payload: CreateTutorProfilePayload, files: ProofFile[] = []) {
+  const { data } = await apiClient.post<TutorProfile>("/tutoring/tutors/", buildTutorForm(payload, files));
   return data;
+}
+
+export async function deleteTutorProofDocument(id: number) {
+  await apiClient.delete(`/tutoring/tutors/documents/${id}/`);
 }
 
 // Stop being a tutor: deletes the profile on the server (upcoming sessions are cancelled there).
@@ -98,8 +120,8 @@ export async function deleteMyTutorProfile() {
   await apiClient.delete("/tutoring/tutors/me/");
 }
 
-export async function updateTutorProfile(id: number, payload: Partial<CreateTutorProfilePayload>) {
-  const { data } = await apiClient.patch<TutorProfile>(`/tutoring/tutors/${id}/`, payload);
+export async function updateTutorProfile(id: number, payload: Partial<CreateTutorProfilePayload>, files: ProofFile[] = []) {
+  const { data } = await apiClient.patch<TutorProfile>(`/tutoring/tutors/${id}/`, buildTutorForm(payload, files));
   return data;
 }
 
@@ -122,8 +144,16 @@ export async function createTutoringSession(payload: CreateTutoringSessionPayloa
   return data;
 }
 
-export async function updateTutoringSessionStatus(id: number, status: SessionStatus) {
+export async function updateTutoringSessionStatus(id: number, status: SessionStatus | "started") {
   const { data } = await apiClient.patch<TutoringSession>(`/tutoring/sessions/${id}/status/`, { status });
+  return data;
+}
+
+export async function setMeetingLink(id: number, meetingLink: string) {
+  const { data } = await apiClient.patch<TutoringSession>(`/tutoring/sessions/${id}/status/`, {
+    status: "meeting_link",
+    meeting_link: meetingLink,
+  });
   return data;
 }
 

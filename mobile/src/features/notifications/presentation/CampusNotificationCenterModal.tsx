@@ -24,8 +24,9 @@ export default function CampusNotificationCenterModal() {
   const notifications = useCampusNotificationStore((state) => state.notifications);
   const isLoading = useCampusNotificationStore((state) => state.isLoading);
   const fetchNotifications = useCampusNotificationStore((state) => state.fetchNotifications);
-  const markAsRead = useCampusNotificationStore((state) => state.markAsRead);
-  const markAllAsRead = useCampusNotificationStore((state) => state.markAllAsRead);
+  const clearOne = useCampusNotificationStore((state) => state.clearOne);
+  const clearAll = useCampusNotificationStore((state) => state.clearAll);
+  const acknowledge = useCampusNotificationStore((state) => state.acknowledge);
   const unseenCount = useCampusNotificationStore((state) => state.unseenCount);
 
   React.useEffect(() => {
@@ -62,10 +63,10 @@ export default function CampusNotificationCenterModal() {
             </View>
 
             <View style={styles.headerActionRow}>
-              {unseenCount > 0 && (
-                <Pressable style={styles.markAllBtn} onPress={markAllAsRead}>
-                  <MaterialCommunityIcons name="check-all" size={14} color={appColors.primary} />
-                  <Text style={styles.markAllBtnText}>Mark all read</Text>
+              {notifications.length > 0 && (
+                <Pressable style={styles.markAllBtn} onPress={() => void clearAll()} accessibilityLabel="Clear all notifications">
+                  <MaterialCommunityIcons name="notification-clear-all" size={14} color={appColors.primary} />
+                  <Text style={styles.markAllBtnText}>Clear all</Text>
                 </Pressable>
               )}
 
@@ -92,7 +93,7 @@ export default function CampusNotificationCenterModal() {
                 </View>
                 <Text style={styles.emptyTitle}>You're all caught up!</Text>
                 <Text style={styles.emptySub}>
-                  No campus notifications posted at the moment.
+                  Nothing new right now.
                 </Text>
               </View>
             ) : (
@@ -119,9 +120,8 @@ export default function CampusNotificationCenterModal() {
                       pressed && styles.itemCardPressed,
                     ]}
                     onPress={() => {
-                      if (!item.is_read) {
-                        void markAsRead(item.id);
-                      }
+                      // Opening it counts as seen: read + removed from the list at once (critical notices need Acknowledge).
+                      if (!item.requires_ack) void clearOne(item.id);
                       void navigateToNotification(target, closeCenter);
                     }}
                   >
@@ -148,11 +148,24 @@ export default function CampusNotificationCenterModal() {
                       <View style={styles.itemTimeRow}>
                         {!item.is_read && <View style={styles.unreadDot} />}
                         <Text style={styles.itemTimeText}>{formattedDate}</Text>
+                        {!item.requires_ack && (
+                          <Pressable onPress={() => void clearOne(item.id)} hitSlop={10} accessibilityLabel="Dismiss notification" style={{ marginLeft: 8 }}>
+                            <MaterialCommunityIcons name="close" size={16} color={appColors.textMuted} />
+                          </Pressable>
+                        )}
                       </View>
                     </View>
 
                     <Text style={styles.itemTitle}>{item.title}</Text>
                     <Text style={styles.itemMessage}>{item.message}</Text>
+                    {item.requires_ack ? (
+                      <Pressable
+                        onPress={() => void acknowledge(item.id)}
+                        style={{ alignSelf: "flex-start", marginTop: 8, backgroundColor: appColors.danger, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 }}
+                      >
+                        <Text style={{ color: appColors.white, fontSize: 12.5, fontWeight: "800" }}>Acknowledge</Text>
+                      </Pressable>
+                    ) : null}
 
                     <View style={styles.itemFooter}>
                       <Text style={styles.itemAuthor}>

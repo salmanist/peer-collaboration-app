@@ -101,13 +101,17 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     objects = UserManager()
 
-    ADMIN_EMAILS = settings.ADMIN_EMAILS
+    # Bumped on password change/reset so every token issued earlier stops working.
+    session_version = models.PositiveIntegerField(default=0)
+    failed_logins = models.PositiveSmallIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    # Set when reports got the account disabled; login then says so instead of 'invalid credentials'.
+    disabled_reason = models.CharField(max_length=255, blank=True, default="")
 
-    def save(self, *args, **kwargs):
-        if self.email and self.email.lower() in self.ADMIN_EMAILS:
-            self.role = self.Role.ADMIN
-            self.is_staff = True
-        super().save(*args, **kwargs)
+    @property
+    def is_admin(self) -> bool:
+        """Admin is a DB role only: never derived from an email, request body or token claim."""
+        return self.is_active and self.role == self.Role.ADMIN
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
@@ -228,3 +232,28 @@ class StudentRoster(models.Model):
     def __str__(self):
         dept_text = self.dept_name or (f"Dept #{self.dept_id}" if self.dept_id else "No Dept")
         return f"{self.full_name or self.email} - {self.roll_no or 'No Roll No'} ({dept_text})"
+
+
+class AuditLog(models.Model):
+    """Append-only record of authentication and privileged actions. Never store secrets in `metadata`."""
+
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    actor_email = models.CharField(max_length=254, blank=True, default="")
+    action = models.CharField(max_length=60, db_index=True)
+    target_type = models.CharField(max_length=60, blank=True, default="")
+    target_id = models.CharField(max_length=60, blank=True, default="")
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=300, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise PermissionError("Audit log entries cannot be modified.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionError("Audit log entries cannot be deleted.")

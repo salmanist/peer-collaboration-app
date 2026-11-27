@@ -1,5 +1,8 @@
 import { colors as appColors, headerGrow } from "../../../core/ui/theme";
 import { LoadingSkeleton } from "../../../core/components/LoadingSkeleton";
+import { RatingPair } from "../../reports/presentation/RatingPair";
+import { RateStudentModal, StudentRatingBadge } from "../../reports/presentation/RateStudentModal";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 import { goBack } from "../../../core/navigation/goBack";
 import { Text, TextInput } from "../../../core/ui/AppText";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -39,6 +42,7 @@ export default function PrintRequestDetailScreen() {
 
   const [request, setRequest] = useState<PrintRequest | null>(null);
   const [collectionNote, setCollectionNote] = useState("");
+  const [reviewingRequester, setReviewingRequester] = useState(false);
   const [score, setScore] = useState(0);
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -144,6 +148,7 @@ export default function PrintRequestDetailScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.personRole}>Requested by</Text>
                 <Text style={styles.personName}>{request.requester.full_name || request.requester.email}</Text>
+                {isPrinter || isTarget ? <StudentRatingBadge rating={request.requester.rating} /> : null}
               </View>
             </View>
 
@@ -170,6 +175,7 @@ export default function PrintRequestDetailScreen() {
                   <Text style={styles.personRole}>Assigned Printer</Text>
                   <Text style={styles.personName}>{request.printer.full_name || request.printer.email}</Text>
                 </View>
+                <ReportProfileButton kind="printer" targetUserId={request.printer.id} />
               </View>
             )}
           </View>
@@ -275,6 +281,29 @@ export default function PrintRequestDetailScreen() {
           )}
         </View>
 
+        {request.status === "done" && (isRequester || isPrinter) && request.ratings?.length ? (
+          <View style={styles.card}>
+            <RatingPair ratings={request.ratings} />
+          </View>
+        ) : null}
+
+        {/* The printer reviews / reports the requester once the job is done */}
+        {request.status === "done" && isPrinter && (
+          <View style={styles.card}>
+            <Pressable style={styles.primaryBtn} onPress={() => setReviewingRequester(true)}>
+              <Text style={styles.primaryBtnText}>Rate {request.requester.full_name || "requester"}</Text>
+            </Pressable>
+            <RateStudentModal
+              visible={reviewingRequester}
+              onClose={() => setReviewingRequester(false)}
+              studentId={request.requester.id}
+              studentName={request.requester.full_name || request.requester.email}
+              source="printing"
+              sourceId={request.id}
+            />
+          </View>
+        )}
+
         {/* Rating Section for Requester when Done */}
         {request.status === "done" && isRequester && request.printer && (
           <View style={styles.card}>
@@ -313,6 +342,7 @@ export default function PrintRequestDetailScreen() {
                 </Pressable>
               </View>
             )}
+            <ReportProfileButton kind="printer" targetUserId={request.printer.id} label="Report this printer" showReason style={{ alignSelf: "flex-start", marginTop: 8 }} />
           </View>
         )}
       </ScrollView>

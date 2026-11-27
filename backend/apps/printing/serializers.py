@@ -12,10 +12,18 @@ MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
 PAGE_RANGE_PATTERN = re.compile(r"^\d+(-\d+)?(,\d+(-\d+)?)*$")
 
 
+from apps.reports.models import student_rating
+
+
 class PrintUserSerializer(serializers.ModelSerializer):
+    rating = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ["id", "email", "full_name"]
+        fields = ["id", "email", "full_name", "rating"]
+
+    def get_rating(self, user):
+        return student_rating(user)  # how providers rated this student
 
 
 class PrintRatingSerializer(serializers.ModelSerializer):
@@ -35,8 +43,9 @@ class PrinterProfileSerializer(serializers.ModelSerializer):
         model = PrinterProfile
         fields = [
             "id", "full_name", "department", "location_note", "supports_color", "supports_double_sided", "is_approved",
-            "average_rating", "rating_count",
+            "is_suspended", "suspension_reason", "average_rating", "rating_count",
         ]
+        read_only_fields = ["is_approved", "is_suspended", "suspension_reason"]
 
     # Annotated by the list/detail views; a freshly created profile has no ratings yet.
     def get_average_rating(self, profile):
@@ -61,17 +70,25 @@ class PrintRequestSerializer(serializers.ModelSerializer):
     )
     rating = PrintRatingSerializer(read_only=True, allow_null=True)
     document_name = serializers.SerializerMethodField()
+    ratings = serializers.SerializerMethodField()
 
     class Meta:
         model = PrintRequest
         fields = [
             "id", "requester", "printer", "target_printer", "target_printer_id", "document", "document_name",
-            "page_range", "copies", "is_color", "is_double_sided", "status", "collection_note", "rating",
+            "page_range", "copies", "is_color", "is_double_sided", "status", "collection_note", "rating", "ratings",
             "created_at", "accepted_at", "completed_at",
         ]
         read_only_fields = [
             "id", "requester", "printer", "status", "collection_note", "created_at", "accepted_at", "completed_at",
         ]
+
+    def get_ratings(self, print_request):
+        if print_request.status != PrintRequest.Status.DONE:
+            return []
+        from apps.reports.ratings import ratings_map
+
+        return ratings_map("printing", [print_request.pk])[print_request.pk]
 
     def get_document_name(self, print_request):
         return os.path.basename(print_request.document.name)

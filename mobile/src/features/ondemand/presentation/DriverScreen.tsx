@@ -141,9 +141,11 @@ export default function DriverScreen() {
             <View style={styles.warningCircle}>
               <MaterialCommunityIcons name="clock-outline" size={32} color={appColors.amber700} />
             </View>
-            <Text style={styles.pendingTitle}>Vehicle Approval Required</Text>
+            <Text style={styles.pendingTitle}>{profile.is_suspended ? "Profile disabled" : "Vehicle Approval Required"}</Text>
             <Text style={styles.pendingSubtitle}>
-              Your driver application has been submitted, but an admin needs to approve your vehicle before you can go online.
+              {profile.is_suspended
+                ? `Your driver profile is not active. Reason: ${profile.suspension_reason || "disabled"} Only an administrator can re-enable it.`
+                : "Your driver application has been submitted, but an admin needs to approve your vehicle before you can go online."}
             </Text>
             <Pressable
               style={styles.primaryBtn}
@@ -286,7 +288,9 @@ export default function DriverScreen() {
 
             <View style={styles.riderRow}>
               <MaterialCommunityIcons name="account-circle-outline" size={16} color={appColors.textSecondary} style={{ marginRight: 4 }} />
-              <Text style={styles.riderName}>Rider: {ride.rider.full_name}</Text>
+              <Text style={styles.riderName}>
+                Rider: {ride.rider.full_name} · {ride.rider.rating?.count ? `${ride.rider.rating.average.toFixed(1)} stars (${ride.rider.rating.count})` : "New student"}
+              </Text>
             </View>
 
             {/* Accept Button */}

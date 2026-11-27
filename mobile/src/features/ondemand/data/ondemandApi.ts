@@ -11,6 +11,8 @@ export interface RideProfile {
   plate_number: string;
   vehicle_seats: number | null;
   is_approved: boolean;
+  is_suspended?: boolean;
+  suspension_reason?: string;
   is_online: boolean;
   created_at: string;
 }
@@ -82,7 +84,8 @@ export interface OnDemandRide {
   id: number;
   status: RideStatus;
   cancelled_by: "" | "rider" | "driver";
-  rider: { id: number; full_name: string };
+  ratings?: import("../../reports/data/reportsApi").RatingEntry[];
+  rider: { id: number; full_name: string; rating?: { average: number; count: number } };
   driver: { id: number; full_name: string; vehicle: string; plate_number: string; lat: number | null; lng: number | null } | null;
   pickup_label: string;
   pickup_lat: number;
@@ -214,6 +217,9 @@ export interface PeerRideChatMessage {
 export interface PaginatedPeerRideChatMessages {
   count?: number;
   results: PeerRideChatMessage[];
+  is_closed?: boolean;
+  /** Once the ride is completed: who the viewer should review and whether they already did. */
+  review?: { role: "driver" | "passenger"; partner_id: number; partner_name: string; done: boolean };
 }
 
 export async function fetchPeerRideChatMessages(requestId: number) {

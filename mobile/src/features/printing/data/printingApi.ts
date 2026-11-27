@@ -4,10 +4,13 @@ import { apiClient } from "../../../core/network/apiClient";
 
 export type PrintStatus = "open" | "accepted" | "done" | "cancelled";
 
+import type { RatingEntry } from "../../reports/data/reportsApi";
+
 export interface PrintUser {
   id: number;
   email: string;
   full_name: string;
+  rating?: { average: number; count: number }; // how providers rated this student
 }
 
 export interface PrintRating {
@@ -17,6 +20,7 @@ export interface PrintRating {
 
 export interface PrintRequest {
   id: number;
+  ratings?: RatingEntry[];
   requester: PrintUser;
   printer: PrintUser | null;
   target_printer: PrintUser | null;
@@ -42,6 +46,8 @@ export interface PrinterProfile {
   supports_color: boolean;
   supports_double_sided: boolean;
   is_approved?: boolean;
+  is_suspended?: boolean;
+  suspension_reason?: string;
   average_rating: number | null;
   rating_count: number;
 }

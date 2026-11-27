@@ -36,9 +36,15 @@ export const API_REQUEST_TIMEOUT_MS = 45000;
 export const apiClient = axios.create({ baseURL: API_BASE_URL, timeout: API_REQUEST_TIMEOUT_MS });
 
 apiClient.interceptors.request.use((config) => {
-  const { accessToken } = getSessionSnapshot();
+  const { accessToken, user } = getSessionSnapshot();
   if (accessToken) {
     config.headers.Authorization = `Bearer ${accessToken}`;
+  }
+  // The administrator account may only use /admin, /auth and /notifications; the server refuses the rest with 403.
+  // A student screen that is still mounted for a moment (before the route guard moves the admin away) must not send
+  // those calls and flood the console with errors, so they are held back and never answered.
+  if (user?.role === "admin" && !/^\/?(admin|auth|notifications)\//.test(config.url || "")) {
+    config.adapter = () => new Promise(() => {});
   }
   return config;
 });

@@ -11,6 +11,9 @@ class PrinterProfile(models.Model):
     supports_color = models.BooleanField(default=False)
     supports_double_sided = models.BooleanField(default=False)
     is_approved = models.BooleanField(default=False)
+    # Set when 3 reports were upheld. Hides the profile like an unapproved one; only an admin approval lifts it.
+    is_suspended = models.BooleanField(default=False)
+    suspension_reason = models.CharField(max_length=255, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):

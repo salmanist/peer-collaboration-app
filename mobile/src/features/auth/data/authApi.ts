@@ -64,7 +64,8 @@ export async function forgotPassword(email: string) {
   return data;
 }
 
-export async function resetPassword(payload: { email: string; code: string; new_password: string }) {
+// new_password omitted = only check that the code is valid (does not consume it).
+export async function resetPassword(payload: { email: string; code: string; new_password?: string }) {
   const { data } = await apiClient.post<{ detail: string }>("/auth/reset-password/", payload);
   return data;
 }

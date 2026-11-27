@@ -8,7 +8,7 @@ import { OfferedTripCardSkeleton, SkeletonList } from "../../../core/components/
 import { useSessionStore } from "../../../core/auth/session";
 import { formatTime12h, type Ride } from "../data/ridesApi";
 
-export function TripCard({ ride }: { ride: Ride }) {
+export function TripCard({ ride, children }: { ride: Ride; children?: React.ReactNode }) {
   const userId = useSessionStore(state => state.user?.id);
   const isMine = ride.offerer.id === userId;
   const pendingCount = ride.pending_request_count || 0;
@@ -85,6 +85,7 @@ export function TripCard({ ride }: { ride: Ride }) {
           <MaterialCommunityIcons name="arrow-right" size={14} color={appColors.primary} style={{ marginLeft: 4 }} />
         </View>
       </View>
+      {children}
     </Pressable>
   );
 }

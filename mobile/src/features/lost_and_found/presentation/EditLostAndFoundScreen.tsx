@@ -96,12 +96,7 @@ export default function EditLostAndFoundScreen() {
   }, [itemId]);
 
   const confirmDelete = () => {
-    if (Platform.OS === "web") {
-      const confirmed = window.confirm("Are you sure you want to delete this notice? This action cannot be undone.");
-      if (confirmed) {
-        void handleDelete();
-      }
-    } else {
+    {
       Alert.alert(
         "Delete Notice",
         "Are you sure you want to delete this notice? This action cannot be undone.",

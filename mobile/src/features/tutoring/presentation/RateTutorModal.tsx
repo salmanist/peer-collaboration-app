@@ -14,6 +14,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 import { createSessionReview } from "../data/tutoringApi";
 import type { TutoringSession } from "../tutoring";
 
@@ -163,6 +164,9 @@ export function RateTutorModal({ visible, session, onClose, onSuccess }: Props) 
               <Text style={styles.submitBtnText}>Submit Rating & Review ⭐</Text>
             )}
           </Pressable>
+
+          {/* Report this tutor (3 admin-confirmed reports terminate the profile) */}
+          <ReportProfileButton kind="tutor" targetUserId={session.tutor_id} label="Report this tutor" showReason style={{ alignSelf: "center" }} />
 
           {/* Cancel / Maybe Later Button */}
           <Pressable

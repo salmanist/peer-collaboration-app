@@ -25,6 +25,7 @@ export default function PrinterRegisterScreen() {
   const insets = useSafeAreaInsets();
   const [isPrinter, setIsPrinter] = useState(false);
   const [isApproved, setIsApproved] = useState(false);
+  const [suspendedReason, setSuspendedReason] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
   const [locationNote, setLocationNote] = useState("");
   const [supportsColor, setSupportsColor] = useState(false);
@@ -40,6 +41,7 @@ export default function PrinterRegisterScreen() {
         .then((profile) => {
           setIsPrinter(!!profile);
           setIsApproved(!!profile?.is_approved);
+          setSuspendedReason(profile?.is_suspended ? profile.suspension_reason || "Disabled" : null);
           setIsLoaded(true);
           if (profile) {
             setLocationNote(profile.location_note);
@@ -111,7 +113,18 @@ export default function PrinterRegisterScreen() {
           { paddingBottom: Math.max(insets.bottom + 40, 60) },
         ]}
       >
-        {isPrinter && !isApproved && (
+        {isPrinter && suspendedReason !== null && (
+          <View style={[styles.bannerBox, { backgroundColor: "#FEE2E2", borderColor: "#DC2626" }]}>
+            <MaterialCommunityIcons name="account-cancel-outline" size={22} color="#B91C1C" />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.bannerTitle, { color: "#991B1B" }]}>Profile disabled</Text>
+              <Text style={[styles.bannerSub, { color: "#991B1B" }]}>
+                Your printer profile is not active. Reason: {suspendedReason} Only an administrator can re-enable it.
+              </Text>
+            </View>
+          </View>
+        )}
+        {isPrinter && !isApproved && suspendedReason === null && (
           <View style={[styles.bannerBox, { backgroundColor: "#FEF3C7", borderColor: "#F59E0B" }]}>
             <MaterialCommunityIcons name="clock-outline" size={22} color="#B45309" />
             <View style={{ flex: 1, gap: 2 }}>

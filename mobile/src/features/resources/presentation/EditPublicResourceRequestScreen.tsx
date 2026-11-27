@@ -76,12 +76,7 @@ export default function EditPublicResourceRequestScreen() {
   }, [requestId]);
 
   const confirmDelete = () => {
-    if (Platform.OS === "web") {
-      const confirmed = window.confirm("Are you sure you want to delete this request? This action cannot be undone.");
-      if (confirmed) {
-        void handleDelete();
-      }
-    } else {
+    {
       Alert.alert(
         "Delete Request",
         "Are you sure you want to delete this request? This action cannot be undone.",

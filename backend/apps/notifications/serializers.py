@@ -18,6 +18,7 @@ class CampusNotificationSerializer(serializers.ModelSerializer):
             "category",
             "priority",
             "action_url",
+            "requires_ack",
             "image",
             "created_by",
             "created_by_name",

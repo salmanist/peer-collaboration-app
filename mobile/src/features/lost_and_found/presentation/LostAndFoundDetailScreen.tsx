@@ -149,11 +149,7 @@ export default function LostAndFoundDetailScreen() {
       }
     };
 
-    if (Platform.OS === "web") {
-      if (window.confirm("Are you sure you want to delete this notice?")) {
-        void doDelete();
-      }
-    } else {
+    {
       Alert.alert("Delete Notice", "Are you sure you want to delete this notice?", [
         { text: "Cancel", style: "cancel" },
         { text: "Delete", style: "destructive", onPress: () => void doDelete() },
