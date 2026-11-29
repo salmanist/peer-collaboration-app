@@ -75,7 +75,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     await Promise.all([
       storage.setItemAsync(ACCESS_KEY, tokens.access),
       storage.setItemAsync(REFRESH_KEY, tokens.refresh),
-      storage.setItemAsync(USER_KEY, JSON.stringify(user)),
+      storage.setItemAsync(USER_KEY, JSON.stringify(user ?? null)),
     ]);
     set({ accessToken: tokens.access, refreshToken: tokens.refresh, user });
   },

@@ -61,7 +61,7 @@ export default function LoginScreen() {
       const data = await login(email.trim().toLowerCase(), password);
       await setSession({ access: data.access, refresh: data.refresh }, data.user);
       void rememberEmail(email);
-      router.replace("/(app)" as any);
+      router.replace((data.user?.role === "admin" ? "/(app)/admin" : "/(app)") as any);
     } catch (error) {
       setError(getLoginErrorMessage(error));
     } finally {

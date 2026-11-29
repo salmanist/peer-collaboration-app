@@ -35,8 +35,11 @@ function getImageUrl(imagePath: string | null) {
   if (imagePath.startsWith("http://") || imagePath.startsWith("https://")) {
     try {
       const url = new URL(imagePath);
-      const backendUrl = new URL(API_BASE_URL);
-      return `${backendUrl.protocol}//${backendUrl.host}${url.pathname}${url.search}`;
+      if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+        const backendUrl = new URL(API_BASE_URL);
+        return `${backendUrl.protocol}//${backendUrl.host}${url.pathname}${url.search}`;
+      }
+      return imagePath;
     } catch {
       return imagePath;
     }

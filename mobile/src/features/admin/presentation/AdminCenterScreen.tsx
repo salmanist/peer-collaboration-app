@@ -167,8 +167,11 @@ export function AdminCenterScreen() {
         const url = new URL(imagePath);
         // Only re-point links that name this dev machine; signed cloud-storage URLs must be used exactly as given.
         if (!["localhost", "127.0.0.1", "0.0.0.0"].includes(url.hostname)) return imagePath;
-        const backendUrl = new URL(API_BASE_URL);
-        return `${backendUrl.protocol}//${backendUrl.host}${url.pathname}${url.search}`;
+        if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+          const backendUrl = new URL(API_BASE_URL);
+          return `${backendUrl.protocol}//${backendUrl.host}${url.pathname}${url.search}`;
+        }
+        return imagePath;
       } catch {
         return imagePath;
       }

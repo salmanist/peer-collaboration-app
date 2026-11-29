@@ -101,6 +101,8 @@ const ALL_CAMPUS_EVENTS: CampusSpotlightEvent[] = [
   },
 ];
 
+let cachedHighlightBroadcasts: CampusNotificationItem[] = [];
+
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -113,7 +115,7 @@ export default function HomeScreen() {
   const [serviceQuery, setServiceQuery] = useState("");
   const [showAllActivity, setShowAllActivity] = useState(false);
 
-  const [highlightBroadcasts, setHighlightBroadcasts] = useState<CampusNotificationItem[]>([]);
+  const [highlightBroadcasts, setHighlightBroadcasts] = useState<CampusNotificationItem[]>(cachedHighlightBroadcasts);
   const upcomingEvents = useMemo<CampusSpotlightEvent[]>(() => {
     const dynamicHighlights: CampusSpotlightEvent[] = highlightBroadcasts.map((item) => ({
       id: `broadcast-${item.id}`,
@@ -156,7 +158,12 @@ export default function HomeScreen() {
         if (mounted) setParticipationState({ userId: user.id, data });
       });
       void fetchCampusHighlights().then(items => {
+        cachedHighlightBroadcasts = items;
         if (mounted) setHighlightBroadcasts(items);
+        items.forEach((it) => {
+          const u = resolveHighlightImageUrl(it.image);
+          if (u) void Image.prefetch(u).catch(() => {});
+        });
       }).catch(() => {});
     }
     return () => { mounted = false; };
@@ -177,12 +184,21 @@ export default function HomeScreen() {
 
   const loadData = async () => {
     try {
-      const [resData, tutorData, lostData] = await Promise.allSettled([
+      const [hlData, resData, tutorData, lostData] = await Promise.allSettled([
+        fetchCampusHighlights(),
         fetchResourceListings({ page: 1 }),
         fetchTutors({ page: 1 }),
         fetchLostAndFoundItems({ page: 1 }),
       ]);
 
+      if (hlData.status === "fulfilled" && Array.isArray(hlData.value)) {
+        cachedHighlightBroadcasts = hlData.value;
+        setHighlightBroadcasts(hlData.value);
+        hlData.value.forEach((it) => {
+          const u = resolveHighlightImageUrl(it.image);
+          if (u) void Image.prefetch(u).catch(() => {});
+        });
+      }
       if (resData.status === "fulfilled" && resData.value?.results) {
         setResourceListings(resData.value.results);
       }

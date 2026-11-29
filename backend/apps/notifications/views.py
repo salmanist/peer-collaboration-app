@@ -258,7 +258,7 @@ class CampusHighlightsListView(APIView):
             .exclude(category="admin")
             .order_by("-created_at")[:15]
         )
-        serializer = CampusNotificationSerializer(highlights, many=True, context={"request": request})
+        serializer = CampusNotificationSerializer(highlights, many=True, context={"request": request, "user_states": {}})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 

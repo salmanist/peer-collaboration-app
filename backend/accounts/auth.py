@@ -131,7 +131,23 @@ class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
             self.user = admin_acc
             refresh, access = issue_admin_tokens(admin_acc)
             audit(request, "admin_login_succeeded", actor=admin_acc)
-            return {"refresh": str(refresh), "access": str(access)}
+            return {
+                "refresh": str(refresh),
+                "access": str(access),
+                "user": {
+                    "id": admin_acc.id,
+                    "email": admin_acc.email,
+                    "full_name": admin_acc.display_name,
+                    "department": "",
+                    "enrollment_year": "",
+                    "roll_number": "",
+                    "role": "admin",
+                    "is_active": admin_acc.is_active,
+                    "is_email_verified": True,
+                    "bio": "",
+                    "phone_number": "",
+                },
+            }
 
         user = User.objects.filter(email__iexact=email).first()
 
