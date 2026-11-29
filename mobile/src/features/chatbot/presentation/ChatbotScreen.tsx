@@ -17,7 +17,8 @@ import { Text, TextInput } from "../../../core/ui/AppText";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
 import { colors, headerGrow } from "../../../core/ui/theme";
 import FormattedAnswer from "./FormattedAnswer";
-import { askChatbot, chatbotErrorMessage, ChatbotSource, MAX_QUESTION_LENGTH } from "../data/chatbotApi";
+import { askChatbot, chatbotErrorMessage, ChatbotSource, clearChatbotHistory, fetchChatbotHistory, MAX_QUESTION_LENGTH } from "../data/chatbotApi";
+import { confirmAction } from "../../../core/ui/confirmAction";
 
 const COUNTER_FROM = 450;
 const WELCOME = "Ask me about university documents. I only answer from the documents I've been given.";
@@ -46,6 +47,41 @@ export default function ChatbotScreen() {
 
   const topOffset = Math.max(insets.top, Platform.OS === "android" ? StatusBar.currentHeight || 28 : 20);
   const nextId = () => `m${++idCounter.current}`;
+
+  useEffect(() => {
+    let alive = true;
+    fetchChatbotHistory()
+      .then((items) => {
+        if (!alive || !items.length) return;
+        const restored: ChatMessage[] = [{ id: "welcome", role: "bot", text: WELCOME }];
+        for (const row of items) {
+          restored.push({ id: `hq-${row.id}`, role: "user", text: row.question });
+          if (row.answer) {
+            restored.push({ id: `ha-${row.id}`, role: "bot", text: row.answer });
+          }
+        }
+        setMessages(restored);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handleClearChat = () => {
+    confirmAction(
+      "Clear Chat History?",
+      "Remove your saved assistant conversation? Chats also clear automatically after 7 days.",
+      async () => {
+        try {
+          await clearChatbotHistory();
+          setMessages([{ id: "welcome", role: "bot", text: WELCOME }]);
+        } catch {}
+      },
+      "Clear",
+      true,
+    );
+  };
 
   useEffect(() => {
     // ponytail: short delay lets the new row lay out before scrolling
@@ -134,6 +170,11 @@ export default function ChatbotScreen() {
         </Pressable>
         <MaterialCommunityIcons name="robot-outline" size={22} color={colors.onHeader} />
         <Text style={[styles.title, { flex: 1 }]}>University Assistant</Text>
+        {messages.length > 1 ? (
+          <Pressable style={styles.backButton} onPress={handleClearChat} accessibilityLabel="Clear chat history">
+            <MaterialCommunityIcons name="trash-can-outline" size={18} color={colors.onHeader} />
+          </Pressable>
+        ) : null}
         <NotificationBellButton />
       </View>
 

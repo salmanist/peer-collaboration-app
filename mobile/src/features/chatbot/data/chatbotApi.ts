@@ -14,11 +14,28 @@ export interface ChatbotAnswer {
   sources: ChatbotSource[];
 }
 
+export interface ChatbotHistoryItem {
+  id: number;
+  question: string;
+  answer: string;
+  was_answered: boolean;
+  created_at: string;
+}
+
 export const MAX_QUESTION_LENGTH = 500;
 
 export async function askChatbot(question: string): Promise<ChatbotAnswer> {
   const { data } = await apiClient.post<ChatbotAnswer>("/chatbot/ask/", { question });
   return data;
+}
+
+export async function fetchChatbotHistory(): Promise<ChatbotHistoryItem[]> {
+  const { data } = await apiClient.get<{ items: ChatbotHistoryItem[]; retention_days: number }>("/chatbot/history/");
+  return data.items || [];
+}
+
+export async function clearChatbotHistory(): Promise<void> {
+  await apiClient.delete("/chatbot/history/");
 }
 
 export function chatbotErrorMessage(error: unknown): string {
