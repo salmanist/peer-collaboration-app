@@ -6,6 +6,7 @@ from .views import (
     ClearNotificationView,
     AdminNotificationDetailView,
     AdminNotificationListCreateView,
+    CampusHighlightsListView,
     DismissPopupView,
     MarkAllReadView,
     MarkReadView,
@@ -14,6 +15,7 @@ from .views import (
 
 urlpatterns = [
     path("", StudentNotificationListView.as_view(), name="notification-list"),
+    path("highlights/", CampusHighlightsListView.as_view(), name="notification-highlights"),
     path("<uuid:notification_id>/dismiss-popup/", DismissPopupView.as_view(), name="notification-dismiss-popup"),
     path("<uuid:notification_id>/mark-read/", MarkReadView.as_view(), name="notification-mark-read"),
     path("<uuid:notification_id>/clear/", ClearNotificationView.as_view(), name="notification-clear"),

@@ -69,6 +69,7 @@ class LostAndFoundItemStatusSerializer(serializers.ModelSerializer):
 class ItemClaimSerializer(serializers.ModelSerializer):
     item_id = serializers.IntegerField(source="item.id", read_only=True)
     item_title = serializers.CharField(source="item.title", read_only=True)
+    item_status = serializers.CharField(source="item.status", read_only=True)
     item_post_type = serializers.CharField(source="item.post_type", read_only=True)
     item_location = serializers.CharField(source="item.location", read_only=True)
     item_image = serializers.SerializerMethodField()
@@ -85,6 +86,7 @@ class ItemClaimSerializer(serializers.ModelSerializer):
             "id",
             "item_id",
             "item_title",
+            "item_status",
             "item_post_type",
             "item_location",
             "item_image",
@@ -103,6 +105,7 @@ class ItemClaimSerializer(serializers.ModelSerializer):
             "id",
             "item_id",
             "item_title",
+            "item_status",
             "item_post_type",
             "item_location",
             "item_image",

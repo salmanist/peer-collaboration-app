@@ -1,10 +1,11 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, ScrollView, StatusBar, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useSessionStore } from "../../../core/auth/session";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 import { goBack } from "../../../core/navigation/goBack";
 import { Text } from "../../../core/ui/AppText";
 import { colors as appColors, headerGrow } from "../../../core/ui/theme";
@@ -38,6 +39,7 @@ export default function PublicResourceRequestDetailScreen() {
   const [existingOffer, setExistingOffer] = useState<PublicResourceOffer | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
+  const [isImageViewerVisible, setIsImageViewerVisible] = useState(false);
 
   const topOffset = insets.top > 0 ? insets.top : Platform.OS === "android" ? StatusBar.currentHeight || 0 : 0;
 
@@ -84,6 +86,19 @@ export default function PublicResourceRequestDetailScreen() {
             <View style={styles.wantedBadge}>
               <Text style={styles.wantedBadgeText}>{getDesiredExchangeLabel(request.desired_exchange_type)}</Text>
             </View>
+            {request.image ? (
+              <Pressable onPress={() => setIsImageViewerVisible(true)} style={{ position: "relative", marginBottom: 12 }}>
+                <Image
+                  source={{ uri: request.image }}
+                  style={{ width: "100%", height: 200, borderRadius: 12, backgroundColor: appColors.surfaceMuted }}
+                  resizeMode="cover"
+                />
+                <View style={{ position: "absolute", right: 10, bottom: 10, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(0,0,0,0.62)", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 }}>
+                  <MaterialCommunityIcons name="magnify-plus-outline" size={14} color={appColors.white} style={{ marginRight: 4 }} />
+                  <Text style={{ color: appColors.white, fontSize: 11.5, fontWeight: "700" }}>Tap to enlarge</Text>
+                </View>
+              </Pressable>
+            ) : null}
             <Text style={styles.title}>{request.title}</Text>
 
             <View style={styles.metaRow}>
@@ -132,8 +147,32 @@ export default function PublicResourceRequestDetailScreen() {
               <Text style={styles.primaryBtnText}>I Have This / Send Offer</Text>
             </Pressable>
           )}
+          {!isMine ? (
+            <ReportProfileButton
+              kind="marketplace"
+              targetUserId={request.requester_id}
+              contextKey={`public_request:${request.id}`}
+              label="Report this user"
+              style={{ alignSelf: "center", marginTop: 10 }}
+            />
+          ) : null}
         </ScrollView>
       )}
+
+      <Modal visible={isImageViewerVisible} transparent animationType="fade" onRequestClose={() => setIsImageViewerVisible(false)}>
+        <View style={{ flex: 1, backgroundColor: appColors.blackA94, justifyContent: "center", alignItems: "center" }}>
+          <Pressable
+            style={{ position: "absolute", top: 48, right: 20, zIndex: 10, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(255,255,255,0.18)", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 }}
+            onPress={() => setIsImageViewerVisible(false)}
+          >
+            <MaterialCommunityIcons name="close" size={18} color={appColors.white} style={{ marginRight: 6 }} />
+            <Text style={{ color: appColors.white, fontWeight: "700", fontSize: 14 }}>Close</Text>
+          </Pressable>
+          {request?.image ? (
+            <Image source={{ uri: request.image }} style={{ width: "100%", height: "80%" }} resizeMode="contain" />
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }

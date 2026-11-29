@@ -28,15 +28,24 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def validate_email(self, email):
         email = email.lower()
-        if User.objects.filter(email=email, role=User.Role.ADMIN).exists():
+        from .models import AdminAccount
+        if User.objects.filter(email=email, role=User.Role.ADMIN).exists() or AdminAccount.objects.filter(email=email).exists():
             raise serializers.ValidationError("This email can't be used for registration.")
         if not email.endswith("@" + settings.LGU_EMAIL_DOMAIN):
             raise serializers.ValidationError(
                 f"Registration is only open to @{settings.LGU_EMAIL_DOMAIN} email addresses."
             )
-        if not StudentRoster.objects.filter(email=email).exists():
+        roster = StudentRoster.objects.filter(email=email).select_related("dept").first()
+        if not roster:
             raise serializers.ValidationError(
                 "This email isn't on the official LGU student roster. Contact your department if this is a mistake."
+            )
+        from .alumni import is_roster_entry_alumni
+
+        alumni, expired_at = is_roster_entry_alumni(roster)
+        if alumni:
+            raise serializers.ValidationError(
+                f"This email belongs to a graduated (Alumni) session (valid until {expired_at}) and cannot register. If you are covering an extra subject, please contact Student Affairs."
             )
         if User.objects.filter(email=email).exists():
             raise serializers.ValidationError("An account with this email already exists.")

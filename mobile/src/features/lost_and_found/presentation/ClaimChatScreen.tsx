@@ -20,9 +20,11 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 
 import { ImageSourceModal } from "../../../core/components/ImageSourceModal";
 import { useSessionStore } from "../../../core/auth/session";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 import { ChatHistorySkeleton } from "../../../core/components/Skeleton";
 import { API_BASE_URL } from "../../../core/network/apiClient";
-import { fetchItemClaimChatMessages, sendItemClaimChatMessage } from "../data/lostAndFoundApi";
+import { fetchItemClaimChatMessages, sendItemClaimChatMessage, updateItemClaimStatus } from "../data/lostAndFoundApi";
+import { confirmAction } from "../../../core/ui/confirmAction";
 import type { ItemClaimChatMessage } from "../lostAndFound";
 
 function websocketBaseUrl() {
@@ -52,6 +54,9 @@ export default function ClaimChatScreen() {
   const socketRef = useRef<WebSocket | null>(null);
 
   const [messages, setMessages] = useState<ItemClaimChatMessage[]>([]);
+  const [partnerId, setPartnerId] = useState<number | null>(null);
+  const [isCompleted, setIsCompleted] = useState(false);
+  const [isEnding, setIsEnding] = useState(false);
   const [draft, setDraft] = useState("");
   const [selectedImage, setSelectedImage] = useState<{ uri: string } | null>(null);
   const [isImagePickerOpen, setIsImagePickerOpen] = useState(false);
@@ -140,6 +145,8 @@ export default function ClaimChatScreen() {
         const response = await fetchItemClaimChatMessages(parsedClaimId);
         if (!isActive) return;
         setMessages(response.results);
+        if ((response as any).partner_id) setPartnerId((response as any).partner_id);
+        if (typeof (response as any).is_completed === "boolean") setIsCompleted((response as any).is_completed);
         connectSocket();
       } catch {
         if (isActive) setErrorMessage("Could not load this chat. It is available only for accepted claims.");
@@ -245,9 +252,46 @@ export default function ClaimChatScreen() {
           <Text style={styles.summary} numberOfLines={1}>
             Coordinating handover for “{itemTitle || "this item"}”
           </Text>
-          <Text style={styles.connection}>{isConnected ? "Connected" : "Connecting…"}</Text>
         </View>
+        {partnerId ? (
+          <ReportProfileButton kind="lost_and_found" targetUserId={partnerId} contextKey={`claim:${claimId}`} label="Report" assumeEligible />
+        ) : null}
       </View>
+
+      {!isCompleted ? (
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: appColors.surfaceMuted, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: appColors.border }}>
+          <Text style={{ fontSize: 12.5, color: appColors.textSecondary, flex: 1 }}>Item handed over?</Text>
+          <Pressable
+            disabled={isEnding}
+            style={{ backgroundColor: appColors.primary, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, opacity: isEnding ? 0.6 : 1 }}
+            onPress={() =>
+              confirmAction(
+                "Complete Handover?",
+                "Mark this Lost & Found handover as completed? Messaging will close, while chat history and Report remain available.",
+                async () => {
+                  setIsEnding(true);
+                  try {
+                    await updateItemClaimStatus(parsedClaimId, "resolved");
+                    setIsCompleted(true);
+                  } catch {
+                    setErrorMessage("Could not mark handover as completed.");
+                  } finally {
+                    setIsEnding(false);
+                  }
+                },
+                "Mark Completed",
+              )
+            }
+          >
+            <Text style={{ color: appColors.white, fontSize: 12, fontWeight: "700" }}>Mark Completed</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: appColors.surfaceMuted, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: appColors.border }}>
+          <MaterialCommunityIcons name="check-circle-outline" size={18} color={appColors.primary} />
+          <Text style={{ fontSize: 12.5, color: appColors.text, fontWeight: "600", flex: 1 }}>Handover completed - chat history preserved.</Text>
+        </View>
+      )}
 
       {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
 
@@ -296,6 +340,7 @@ export default function ClaimChatScreen() {
         </View>
       ) : null}
 
+      {!isCompleted ? (
       <View style={styles.composer}>
         <Pressable style={styles.attachButton} onPress={() => setIsImagePickerOpen(true)}>
           <MaterialCommunityIcons name="camera-outline" size={20} color={appColors.primary} />
@@ -319,6 +364,8 @@ export default function ClaimChatScreen() {
           )}
         </Pressable>
       </View>
+
+      ) : null}
 
       {/* Full-screen Photo Viewer */}
       <Modal visible={Boolean(viewerImageUrl)} transparent animationType="fade">

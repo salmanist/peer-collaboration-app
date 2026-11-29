@@ -1,6 +1,6 @@
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
-from .realtime import BROADCAST_GROUP, user_group
+from .realtime import ADMIN_GROUP, BROADCAST_GROUP, user_group
 
 
 class NotificationConsumer(AsyncJsonWebsocketConsumer):
@@ -11,7 +11,10 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
         if not user.is_authenticated:
             await self.close(code=4401)
             return
-        self.groups_joined = [user_group(user.id), BROADCAST_GROUP]
+        if getattr(user, "is_admin", False):
+            self.groups_joined = [f"notif_admin_{user.id}", ADMIN_GROUP, BROADCAST_GROUP]
+        else:
+            self.groups_joined = [user_group(user.id), BROADCAST_GROUP]
         for group in self.groups_joined:
             await self.channel_layer.group_add(group, self.channel_name)
         await self.accept()

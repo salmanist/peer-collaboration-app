@@ -9,6 +9,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 logger = logging.getLogger(__name__)
 
 BROADCAST_GROUP = "notif_broadcast"
+ADMIN_GROUP = "notif_admin"
 
 
 def user_group(user_id):
@@ -30,7 +31,16 @@ def push_new(notification):
 
     data = CampusNotificationSerializer(notification, context={"user_states": {}}).data
     payload = json.loads(json.dumps(data, cls=DjangoJSONEncoder))
-    group = BROADCAST_GROUP if notification.target_user_id is None else user_group(notification.target_user_id)
+    is_admin_only = (
+        notification.category == "admin"
+        or (notification.action_url or "").startswith("/(app)/admin")
+    )
+    if is_admin_only:
+        group = ADMIN_GROUP
+    elif notification.target_user_id is None:
+        group = BROADCAST_GROUP
+    else:
+        group = user_group(notification.target_user_id)
     _send(group, {"type": "notification.new", "notification": payload})
 
 

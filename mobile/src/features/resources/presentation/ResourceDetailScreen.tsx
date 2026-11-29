@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -17,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 
 import { useSessionStore } from "../../../core/auth/session";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 import { useDataStore } from "../../../core/store/DataStoreContext";
 import { Skeleton, ResourceDetailSkeleton } from "../../../core/components/Skeleton";
 import { API_BASE_URL } from "../../../core/network/apiClient";
@@ -89,6 +91,7 @@ export default function ResourceDetailScreen() {
   const [interestMessage, setInterestMessage] = useState("");
   const [requestMessage, setRequestMessage] = useState("");
   const [isSendingRequest, setIsSendingRequest] = useState(false);
+  const [isImageViewerVisible, setIsImageViewerVisible] = useState(false);
   const [hasRequested, setHasRequested] = useState<boolean>(() => Boolean(cachedResource?.has_requested));
 
   const topOffset = insets.top > 0 ? insets.top : (Platform.OS === "android" ? (StatusBar.currentHeight || 0) : 0);
@@ -201,7 +204,13 @@ export default function ResourceDetailScreen() {
       >
         {/* Banner / Illustration */}
         {imageUrl ? (
-          <Image source={{ uri: imageUrl }} style={styles.bannerImage} />
+          <Pressable onPress={() => setIsImageViewerVisible(true)} style={{ position: "relative" }}>
+            <Image source={{ uri: imageUrl }} style={styles.bannerImage} />
+            <View style={{ position: "absolute", right: 10, bottom: 26, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(0,0,0,0.62)", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 }}>
+              <MaterialCommunityIcons name="magnify-plus-outline" size={14} color={appColors.white} style={{ marginRight: 4 }} />
+              <Text style={{ color: appColors.white, fontSize: 11.5, fontWeight: "700" }}>Tap to enlarge</Text>
+            </View>
+          </Pressable>
         ) : (
           <View style={[styles.bannerPlaceholder, { backgroundColor: getCategoryBg(resource.category) }]}>
             <MaterialCommunityIcons name={getCategoryIconName(resource.category)} size={64} color={appColors.textSecondary} />
@@ -336,9 +345,31 @@ export default function ResourceDetailScreen() {
                 </View>
               )}
             </Pressable>
+            <ReportProfileButton
+              kind="marketplace"
+              targetUserId={resource.owner_id}
+              contextKey={`resource:${resource.id}`}
+              label="Report this seller"
+              style={{ alignSelf: "center", marginTop: 10 }}
+            />
           </View>
         )}
       </ScrollView>
+
+      <Modal visible={isImageViewerVisible} transparent animationType="fade" onRequestClose={() => setIsImageViewerVisible(false)}>
+        <View style={{ flex: 1, backgroundColor: appColors.blackA94, justifyContent: "center", alignItems: "center" }}>
+          <Pressable
+            style={{ position: "absolute", top: 48, right: 20, zIndex: 10, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(255,255,255,0.18)", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 }}
+            onPress={() => setIsImageViewerVisible(false)}
+          >
+            <MaterialCommunityIcons name="close" size={18} color={appColors.white} style={{ marginRight: 6 }} />
+            <Text style={{ color: appColors.white, fontWeight: "700", fontSize: 14 }}>Close</Text>
+          </Pressable>
+          {imageUrl ? (
+            <Image source={{ uri: imageUrl }} style={{ width: "100%", height: "80%" }} resizeMode="contain" />
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }

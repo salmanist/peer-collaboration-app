@@ -234,6 +234,19 @@ export async function fetchPublicResourceRequest(id: number) {
 }
 
 export async function createPublicResourceRequest(payload: CreatePublicResourceRequestPayload) {
+  if (payload.image) {
+    const formData = new FormData();
+    formData.append("title", payload.title);
+    formData.append("category", payload.category);
+    if (payload.course) formData.append("course", payload.course);
+    formData.append("desired_exchange_type", payload.desired_exchange_type);
+    formData.append("description", payload.description);
+    await appendImageToFormData(formData, "image", payload.image);
+    const { data } = await apiClient.post<PublicResourceRequest>("/resources/wanted/", formData, {
+      headers: getMultipartHeaders(true),
+    });
+    return data;
+  }
   const { data } = await apiClient.post<PublicResourceRequest>("/resources/wanted/", payload);
   return data;
 }

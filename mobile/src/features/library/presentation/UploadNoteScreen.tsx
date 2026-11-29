@@ -39,9 +39,9 @@ export default function UploadNoteScreen() {
   const pickFiles = async () => {
     const result = await DocumentPicker.getDocumentAsync({ multiple: true });
     if (result.canceled) return;
-    const tooBig = result.assets.filter((a) => a.size != null && a.size > 10 * 1024 * 1024);
+    const tooBig = result.assets.filter((a) => a.size != null && a.size > 25 * 1024 * 1024);
     const ok = result.assets.filter((a) => !tooBig.includes(a));
-    if (tooBig.length) Alert.alert("Some files weren't added", `${tooBig.map((a) => a.name).join(", ")} ${tooBig.length > 1 ? "are" : "is"} larger than 10MB.`);
+    if (tooBig.length) Alert.alert("Some files weren't added", `${tooBig.map((a) => a.name).join(", ")} ${tooBig.length > 1 ? "are" : "is"} larger than 25MB.`);
     setFiles((prev) => [...prev, ...ok]);
   };
 
@@ -180,7 +180,7 @@ export default function UploadNoteScreen() {
                 <MaterialCommunityIcons name="cloud-upload-outline" size={24} color={appColors.primary} />
               </View>
               <Text style={styles.uploadAreaTitle}>Tap to select documents or PDFs</Text>
-              <Text style={styles.uploadAreaSub}>PDF, PPTX, DOCX up to 10MB each</Text>
+              <Text style={styles.uploadAreaSub}>PDF, PPTX, DOCX up to 25MB each</Text>
             </Pressable>
 
             {files.length > 0 && (

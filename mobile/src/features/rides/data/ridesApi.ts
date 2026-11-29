@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { apiClient, API_REQUEST_TIMEOUT_MS } from "../../../core/network/apiClient";
 
 export interface RideUser {
@@ -239,11 +240,20 @@ export async function sendRideChatMessage(joinRequestId: number, payload: { body
   if (payload.imageUri) {
     const filename = payload.imageUri.split("/").pop() || "chat.jpg";
     const type = filename.split(".").pop()?.toLowerCase() === "png" ? "image/png" : "image/jpeg";
-    form.append("image", { uri: payload.imageUri, name: filename, type } as any);
+    if (Platform.OS === "web") {
+      const resp = await fetch(payload.imageUri);
+      const blob = await resp.blob();
+      const safeName = filename.includes(".") ? filename : `${filename}.jpg`;
+      form.append("image", blob, safeName);
+    } else {
+      form.append("image", { uri: payload.imageUri, name: filename, type } as any);
+    }
   }
-  const { data } = await apiClient.post<RideChatMessage>(`/rides/requests/${joinRequestId}/messages/`, form, {
-    headers: { "Content-Type": "multipart/form-data" },
-  });
+  const { data } = await apiClient.post<RideChatMessage>(
+    `/rides/requests/${joinRequestId}/messages/`,
+    form,
+    Platform.OS === "web" ? undefined : { headers: { "Content-Type": "multipart/form-data" } },
+  );
   return data;
 }
 

@@ -63,6 +63,12 @@ export function MyTutoringSessionsScreen() {
   const [ratingSession, setRatingSession] = useState<TutoringSession | null>(null);
   const [linkSession, setLinkSession] = useState<{ session: TutoringSession; thenStart: boolean } | null>(null);
   const [reviewLearnerSession, setReviewLearnerSession] = useState<TutoringSession | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 15000);
+    return () => clearInterval(id);
+  }, []);
 
   const topOffset = insets.top > 0 ? insets.top : (Platform.OS === "android" ? (StatusBar.currentHeight || 0) : 0);
 
@@ -511,18 +517,33 @@ export function MyTutoringSessionsScreen() {
                     );
                   })()}
 
-                  {/* Complete session button: only once the session was started */}
-                  {item.status === "accepted" && item.started_at ? (
-                    <Pressable
-                      style={styles.completeBtn}
-                      onPress={() => handleStatusChange(item.id, "completed", item)}
-                    >
-                      <View style={{ flexDirection: "row", alignItems: "center" }}>
-                        <MaterialCommunityIcons name="check-circle-outline" size={15} color={appColors.white} style={{ marginRight: 4 }} />
-                        <Text style={styles.completeBtnText}>Mark Completed</Text>
+                  {/* Complete session button: only after half the session duration has elapsed */}
+                  {item.status === "accepted" && item.started_at ? (() => {
+                    const durationMins = item.duration_minutes || 60;
+                    const halfMins = Math.floor(durationMins / 2);
+                    const canEndAt = new Date(item.started_at).getTime() + (durationMins / 2) * 60 * 1000;
+                    const canEnd = nowMs >= canEndAt;
+                    const minsLeft = Math.max(1, Math.ceil((canEndAt - nowMs) / 60000));
+                    return (
+                      <View style={{ alignItems: "flex-start", gap: 4 }}>
+                        <Pressable
+                          style={[styles.completeBtn, !canEnd && { opacity: 0.45 }]}
+                          disabled={!canEnd}
+                          onPress={() => handleStatusChange(item.id, "completed", item)}
+                        >
+                          <View style={{ flexDirection: "row", alignItems: "center" }}>
+                            <MaterialCommunityIcons name="check-circle-outline" size={15} color={appColors.white} style={{ marginRight: 4 }} />
+                            <Text style={styles.completeBtnText}>Mark Completed</Text>
+                          </View>
+                        </Pressable>
+                        {!canEnd ? (
+                          <Text style={styles.metaItem}>
+                            Can end after half time ({halfMins}m) ? {minsLeft}m left
+                          </Text>
+                        ) : null}
                       </View>
-                    </Pressable>
-                  ) : null}
+                    );
+                  })() : null}
 
                   {/* Tutor reviews / reports the learner after a completed session */}
                   {!isLearner && item.status === "completed" && !item.ratings?.some((r) => r.label.toLowerCase().includes("tutor")) && (
@@ -577,6 +598,7 @@ export function MyTutoringSessionsScreen() {
           studentName={reviewLearnerSession.learner_name}
           source="tutoring"
           sourceId={reviewLearnerSession.id}
+          subject={reviewLearnerSession.subject_or_skill}
         />
       )}
 

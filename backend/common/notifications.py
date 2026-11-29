@@ -106,19 +106,15 @@ def notify_admins(title, message, sender=None, tab="", sub=""):
     if tab:
         action_url += f"?tab={tab}" + (f"&sub={sub}" if sub else "")
 
-    admins = User.objects.filter(role=User.Role.ADMIN, is_active=True)
-    for admin_user in admins:
-        if sender is not None and admin_user.pk == getattr(sender, "pk", None):
-            continue
-        try:
-            create_user_notification(
-                recipient=admin_user,
-                title=title,
-                message=message,
-                priority="high",
-                sender=sender,
-                category="admin",
-                action_url=action_url,
-            )
-        except Exception:
-            pass
+    try:
+        create_user_notification(
+            recipient=None,
+            title=title,
+            message=message,
+            priority="high",
+            sender=sender,
+            category="admin",
+            action_url=action_url,
+        )
+    except Exception:
+        pass

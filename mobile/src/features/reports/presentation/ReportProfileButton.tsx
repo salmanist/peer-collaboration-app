@@ -9,26 +9,33 @@ import { colors } from "../../../core/ui/theme";
 import { REPORT_REASONS, fetchReportEligibility, submitReport, type ReportFile, type ReportKind } from "../data/reportsApi";
 
 const MAX_FILES = 5;
-const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_BYTES = 25 * 1024 * 1024;
 
 /**
- * "Report" link for another student's tutor / printer / driver profile.
- * Only shown to students who actually used the service (the server decides), once per profile.
+ * "Report" link for another student's tutor / printer / driver / marketplace / lost & found interaction.
+ * Only shown to students who actually used the service (or opened a live chat for the item), once per item/session.
  */
 export function ReportProfileButton({
   kind,
   targetUserId,
+  contextKey,
   label = "Report",
   style,
   showReason = false,
+  showReportedBadge = false,
+  assumeEligible = false,
 }: {
   kind: ReportKind;
   targetUserId?: number | null;
+  contextKey?: string;
   label?: string;
   showReason?: boolean;
+  showReportedBadge?: boolean;
+  assumeEligible?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
-  const [eligible, setEligible] = useState(false);
+  const [eligible, setEligible] = useState(assumeEligible);
+  const [alreadyReported, setAlreadyReported] = useState(false);
   const [why, setWhy] = useState("");
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<string>("");
@@ -40,16 +47,30 @@ export function ReportProfileButton({
   useEffect(() => {
     if (!targetUserId) return;
     let alive = true;
-    fetchReportEligibility(kind, targetUserId)
-      .then((r) => { if (alive) { setEligible(r.can_report); setWhy(r.reason || ""); } })
+    fetchReportEligibility(kind, targetUserId, contextKey)
+      .then((r) => {
+        if (alive) {
+          setEligible(r.can_report);
+          setAlreadyReported(Boolean(r.already_reported));
+          setWhy(r.reason || "");
+        }
+      })
       .catch(() => alive && setEligible(false));
     return () => {
       alive = false;
     };
-  }, [kind, targetUserId]);
+  }, [kind, targetUserId, contextKey]);
 
   if (!targetUserId) return null;
   if (!eligible) {
+    if (showReportedBadge && alreadyReported) {
+      return (
+        <View style={[styles.trigger, style, styles.reportedPill]}>
+          <MaterialCommunityIcons name="check-circle-outline" size={15} color={colors.textMuted} />
+          <Text style={[styles.triggerText, styles.reportedText]}>Reported</Text>
+        </View>
+      );
+    }
     // Only the rating forms ask for a visible reason; elsewhere an ineligible button stays hidden.
     if (!showReason || !why) return null;
     return (
@@ -67,7 +88,7 @@ export function ReportProfileButton({
     const picked: ReportFile[] = [];
     for (const a of result.assets) {
       if (!/\.(pdf|jpe?g|png)$/i.test(a.name)) problems.push(`${a.name}: only PDF, JPG or PNG files are allowed.`);
-      else if (a.size != null && a.size > MAX_BYTES) problems.push(`${a.name}: larger than 10MB.`);
+      else if (a.size != null && a.size > MAX_BYTES) problems.push(`${a.name}: larger than 25MB.`);
       else picked.push({ uri: a.uri, name: a.name, mimeType: a.mimeType, file: a.file });
     }
     const room = MAX_FILES - files.length;
@@ -88,8 +109,9 @@ export function ReportProfileButton({
     setError(null);
     setIsSending(true);
     try {
-      await submitReport({ kind, targetUserId, reason, description: description.trim(), files });
-      setEligible(false); // one report per profile
+      await submitReport({ kind, targetUserId, contextKey, reason, description: description.trim(), files });
+      setEligible(false); // one report per item/session
+      setAlreadyReported(true);
       close();
       setReason("");
       setDescription("");
@@ -115,7 +137,7 @@ export function ReportProfileButton({
         <View style={styles.backdrop}>
           <View style={styles.sheet}>
             <View style={styles.header}>
-              <Text style={styles.title}>{kind === "student" ? "Report this student" : "Report this profile"}</Text>
+              <Text style={styles.title}>{label && label !== "Report" ? label : kind === "student" ? "Report this student" : kind === "lost_and_found" ? "Report Lost & Found user" : kind === "marketplace" ? "Report Marketplace user" : "Report this profile"}</Text>
               <Pressable onPress={close} hitSlop={8}>
                 <MaterialCommunityIcons name="close" size={22} color={colors.textMuted} />
               </Pressable>
@@ -167,7 +189,7 @@ export function ReportProfileButton({
               ))}
               <Pressable style={styles.attach} onPress={pickFiles}>
                 <MaterialCommunityIcons name="paperclip" size={18} color={colors.primary} />
-                <Text style={styles.attachText}>Attach proof (PDF/JPG/PNG, up to 5 files, 10MB each)</Text>
+                <Text style={styles.attachText}>Attach proof (PDF/JPG/PNG, up to 5 files, 25MB each)</Text>
               </Pressable>
             </ScrollView>
 
@@ -184,6 +206,8 @@ export function ReportProfileButton({
 const styles = StyleSheet.create({
   trigger: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 6, paddingHorizontal: 8 },
   triggerText: { color: colors.danger, fontSize: 13, fontWeight: "700" },
+  reportedPill: { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+  reportedText: { color: colors.textMuted },
   backdrop: { flex: 1, backgroundColor: "rgba(15,23,42,0.5)", alignItems: "center", justifyContent: "center", padding: 16 },
   sheet: { width: "100%", maxWidth: 480, maxHeight: "90%", backgroundColor: colors.surface, borderRadius: 20, padding: 18 },
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },

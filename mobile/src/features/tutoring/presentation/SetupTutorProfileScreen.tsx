@@ -74,6 +74,7 @@ export function SetupTutorProfileScreen() {
   const [isActive, setIsActive] = useState(true);
   const [proofFiles, setProofFiles] = useState<ProofFile[]>([]);
   const [proofLinks, setProofLinks] = useState<string[]>([""]);
+  const [certError, setCertError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -304,6 +305,22 @@ export function SetupTutorProfileScreen() {
     [selectedSkills],
   );
 
+  const normalizeLinkedInUrl = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  };
+
+  const isLinkedInUrl = (raw: string) => {
+    try {
+      const parsed = new URL(normalizeLinkedInUrl(raw));
+      const host = parsed.hostname.toLowerCase();
+      return (parsed.protocol === "https:" || parsed.protocol === "http:") && (host === "linkedin.com" || host.endsWith(".linkedin.com"));
+    } catch {
+      return false;
+    }
+  };
+
   const pickProofFiles = async () => {
     const result = await DocumentPicker.getDocumentAsync({
       multiple: true,
@@ -314,12 +331,23 @@ export function SetupTutorProfileScreen() {
     const picked: ProofFile[] = [];
     for (const a of result.assets) {
       if (!/\.(pdf|jpe?g|png)$/i.test(a.name)) problems.push(`${a.name}: only PDF, JPG or PNG files are allowed.`);
-      else if (a.size != null && a.size > 10 * 1024 * 1024) problems.push(`${a.name}: larger than 10MB.`);
+      else if (a.size != null && a.size > 25 * 1024 * 1024) problems.push(`${a.name}: larger than 25MB.`);
       else picked.push({ uri: a.uri, name: a.name, mimeType: a.mimeType, file: a.file });
     }
-    const room = 10 - proofFiles.length;
-    if (picked.length > room) problems.push(`You can attach at most 10 files; ${picked.length - room} not added.`);
-    setProofFiles((prev) => [...prev, ...picked.slice(0, Math.max(room, 0))]);
+    const existingCount = existingProfile?.documents?.length ?? 0;
+    const room = 5 - (existingCount + proofFiles.length);
+    if (picked.length > room) {
+      problems.push(
+        room <= 0
+          ? "You can attach at most 5 certificates. To share more, add a LinkedIn URL below."
+          : `You can attach at most 5 certificates; ${picked.length - room} not added. To share more, add a LinkedIn URL below.`,
+      );
+    }
+    const added = picked.slice(0, Math.max(room, 0));
+    if (added.length > 0) {
+      setCertError(null);
+      setProofFiles((prev) => [...prev, ...added]);
+    }
     if (problems.length) showMessage("Some files weren't added", problems.join(" "));
   };
 
@@ -342,6 +370,13 @@ export function SetupTutorProfileScreen() {
   };
 
   const handleSave = async () => {
+    if (existingProfile?.verification_status === "rejected") {
+      showMessage(
+        "Cannot reapply",
+        "You cannot reapply because your application was rejected by an administrator. Please visit Student Affairs for assistance.",
+      );
+      return;
+    }
     if (!headline.trim()) {
       setErrorMsg("Please provide a headline (e.g. 'Senior CS student | DSA & OOP tutor').");
       return;
@@ -355,10 +390,17 @@ export function SetupTutorProfileScreen() {
       return;
     }
 
-    const links = proofLinks.map((l) => l.trim()).filter(Boolean);
-    const needsProof = !existingProfile || existingProfile.verification_status === "rejected";
-    if (needsProof && !proofFiles.length && !links.length && !existingProfile?.documents?.length) {
-      setErrorMsg("Please upload at least one certificate or add a proof link so an admin can verify you.");
+    const links = proofLinks.map((l) => normalizeLinkedInUrl(l)).filter(Boolean);
+    const totalCerts = (existingProfile?.documents?.length ?? 0) + proofFiles.length;
+    if (totalCerts < 1) {
+      setCertError("Please attach at least one certificate file.");
+      setErrorMsg("Please attach at least one certificate file before saving your profile.");
+      return;
+    }
+    setCertError(null);
+    const invalidLink = links.find((l) => !isLinkedInUrl(l));
+    if (invalidLink) {
+      setErrorMsg("Only LinkedIn URLs (linkedin.com) are allowed for proof links.");
       return;
     }
 
@@ -447,29 +489,21 @@ export function SetupTutorProfileScreen() {
         ]}
       >
 
-        {existingProfile?.admin_suspended ? (
-          <View style={styles.errorBanner}>
-            <MaterialCommunityIcons name="account-cancel-outline" size={18} color={appColors.red700} style={{ marginRight: 8 }} />
-            <Text style={styles.errorText}>
-              Your tutor profile was disabled by an administrator and is hidden from students: {existingProfile.suspension_reason || "No reason given."} Only an administrator can lift this.
-            </Text>
-          </View>
-        ) : null}
-
-        {showLiftedNotice ? (
-          <View style={[styles.errorBanner, { backgroundColor: "#ECFDF5", borderColor: "#10B981" }]}>
-            <MaterialCommunityIcons name="account-check-outline" size={18} color="#047857" style={{ marginRight: 8 }} />
-            <Text style={[styles.errorText, { color: "#065F46" }]}>
-              Your tutor profile was re-enabled. It is visible to students again.
-            </Text>
-          </View>
-        ) : null}
-
         {existingProfile?.verification_status === "rejected" ? (
           <View style={styles.errorBanner}>
             <MaterialCommunityIcons name="close-circle-outline" size={18} color={appColors.red700} style={{ marginRight: 8 }} />
             <Text style={styles.errorText}>
-              Application rejected: {existingProfile.rejection_reason || "No reason given."} Update your proof below and save to reapply.
+              Application rejected: {existingProfile.rejection_reason || "No reason given."} You cannot reapply because your application was rejected. Please visit Student Affairs for assistance.
+            </Text>
+          </View>
+        ) : existingProfile?.admin_suspended ? (
+          <View style={styles.errorBanner}>
+            <MaterialCommunityIcons name="account-cancel-outline" size={18} color={appColors.red700} style={{ marginRight: 8 }} />
+            <Text style={styles.errorText}>
+              Your tutor profile was disabled by an administrator: {existingProfile.suspension_reason || "No reason given."}{" "}
+              {existingProfile.verification_status === "pending"
+                ? "Your reapplication is pending admin review."
+                : "You can update your profile and reapply for admin review."}
             </Text>
           </View>
         ) : existingProfile && existingProfile.is_approved === false ? (
@@ -477,6 +511,13 @@ export function SetupTutorProfileScreen() {
             <MaterialCommunityIcons name="clock-outline" size={18} color="#B45309" style={{ marginRight: 8 }} />
             <Text style={[styles.errorText, { color: "#92400E" }]}>
               You have already applied for tutor. Your application is pending admin approval; your profile will appear in student search once it is approved.
+            </Text>
+          </View>
+        ) : showLiftedNotice ? (
+          <View style={[styles.errorBanner, { backgroundColor: "#ECFDF5", borderColor: "#10B981" }]}>
+            <MaterialCommunityIcons name="account-check-outline" size={18} color="#047857" style={{ marginRight: 8 }} />
+            <Text style={[styles.errorText, { color: "#065F46" }]}>
+              Your tutor profile was re-enabled. It is visible to students again.
             </Text>
           </View>
         ) : showApprovedNotice ? (
@@ -662,7 +703,7 @@ export function SetupTutorProfileScreen() {
         {/* Proof of expertise (reviewed by an admin) */}
         <View style={styles.formGroup}>
           <Text style={styles.label}>Proof of expertise</Text>
-          <Text style={styles.switchSub}>Certificates, transcript or degree (PDF/JPG/PNG, up to 10 files, 10MB each) and/or links (Coursera, LinkedIn, GitHub).</Text>
+          <Text style={styles.switchSub}>Certificates, transcript or degree (PDF/JPG/PNG, up to 5 files, 25MB each). To share more, add a LinkedIn URL only.</Text>
           {existingProfile?.documents?.map((d) => (
             <View key={d.id} style={{ flexDirection: "row", alignItems: "center", marginTop: 8 }}>
               <MaterialCommunityIcons name="file-check-outline" size={18} color={appColors.primary} style={{ marginRight: 6 }} />
@@ -681,17 +722,36 @@ export function SetupTutorProfileScreen() {
               </Pressable>
             </View>
           ))}
-          <Pressable style={[styles.textInput, { marginTop: 10, flexDirection: "row", alignItems: "center" }]} onPress={pickProofFiles}>
-            <MaterialCommunityIcons name="paperclip" size={18} color={appColors.primary} style={{ marginRight: 8 }} />
-            <Text style={{ color: appColors.primary, fontWeight: "600" }}>Attach certificates</Text>
+          <Pressable
+            style={[
+              styles.textInput,
+              { marginTop: 10, flexDirection: "row", alignItems: "center" },
+              certError ? { borderColor: appColors.danger, borderWidth: 1.5, backgroundColor: appColors.red50 } : null,
+            ]}
+            onPress={pickProofFiles}
+          >
+            <MaterialCommunityIcons
+              name={certError ? "alert-circle-outline" : "paperclip"}
+              size={18}
+              color={certError ? appColors.danger : appColors.primary}
+              style={{ marginRight: 8 }}
+            />
+            <Text style={{ color: certError ? appColors.danger : appColors.primary, fontWeight: "600" }}>
+              {certError ? "Attach file (at least 1 certificate required)" : "Attach certificates"}
+            </Text>
           </Pressable>
+          {certError ? (
+            <Text style={{ color: appColors.danger, fontSize: 12, fontWeight: "600", marginTop: 4 }}>
+              {certError}
+            </Text>
+          ) : null}
           {proofLinks.map((link, i) => (
             <TextInput
               key={i}
               style={[styles.textInput, { marginTop: 8 }]}
               value={link}
               onChangeText={(v) => setProofLinks((prev) => prev.map((l, j) => (j === i ? v : l)))}
-              placeholder="https://... (certificate or portfolio link)"
+              placeholder="https://www.linkedin.com/in/... (LinkedIn URL only)"
               placeholderTextColor={appColors.textMuted}
               autoCapitalize="none"
               keyboardType="url"
@@ -723,9 +783,9 @@ export function SetupTutorProfileScreen() {
 
         {/* Save Button */}
         <Pressable
-          style={[styles.saveButton, (isSaving || isPending) && styles.saveButtonDisabled]}
+          style={[styles.saveButton, (isSaving || (isPending && !existingProfile?.admin_suspended)) && styles.saveButtonDisabled]}
           onPress={handleSave}
-          disabled={isSaving || isPending}
+          disabled={isSaving || (isPending && !existingProfile?.admin_suspended)}
         >
           {isSaving ? (
             <ActivityIndicator color={appColors.text} />
@@ -737,7 +797,7 @@ export function SetupTutorProfileScreen() {
         </Pressable>
 
         {/* Only for existing tutors: leave the programme and go back to a plain student */}
-        {existingProfile && (
+        {existingProfile && existingProfile.verification_status !== "rejected" && (
           <Pressable
             style={[styles.stopTutorButton, isStopping && styles.saveButtonDisabled]}
             onPress={confirmStopBeingTutor}

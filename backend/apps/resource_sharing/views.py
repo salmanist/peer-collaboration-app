@@ -55,7 +55,24 @@ class ResourceListingListCreateView(generics.ListCreateAPIView):
         return context
 
     def perform_create(self, serializer):
-        serializer.save(owner=self.request.user)
+        listing = serializer.save(owner=self.request.user)
+        try:
+            from accounts.models import User as AccountsUser
+            from apps.notifications.email_delivery import send_module_alert_emails
+            owner_name = getattr(self.request.user, "full_name", None) or self.request.user.email
+            emails = list(
+                AccountsUser.objects.filter(is_active=True, role="student")
+                .exclude(pk=self.request.user.pk)
+                .values_list("email", flat=True)
+            )
+            send_module_alert_emails(
+                title=f"New Marketplace Item: {listing.title}",
+                message=f"{owner_name} shared '{listing.title}' ({listing.get_exchange_type_display()}) on the Campus Marketplace.",
+                category="resources",
+                recipient_emails=emails,
+            )
+        except Exception:
+            pass
 
 
 class ResourceListingDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -136,7 +153,24 @@ class PublicResourceRequestListCreateView(generics.ListCreateAPIView):
         return PublicResourceRequest.objects.select_related("requester").all()
 
     def perform_create(self, serializer):
-        serializer.save(requester=self.request.user)
+        req_item = serializer.save(requester=self.request.user)
+        try:
+            from accounts.models import User as AccountsUser
+            from apps.notifications.email_delivery import send_module_alert_emails
+            req_name = getattr(self.request.user, "full_name", None) or self.request.user.email
+            emails = list(
+                AccountsUser.objects.filter(is_active=True, role="student")
+                .exclude(pk=self.request.user.pk)
+                .values_list("email", flat=True)
+            )
+            send_module_alert_emails(
+                title=f"Item Requested in Marketplace: {req_item.title}",
+                message=f"{req_name} is looking for '{req_item.title}'. Open the Marketplace in Fello if you can offer it.",
+                category="resources",
+                recipient_emails=emails,
+            )
+        except Exception:
+            pass
 
 
 class MyPublicResourceRequestListView(generics.ListAPIView):
@@ -185,8 +219,17 @@ class PublicResourceOfferCreateView(generics.CreateAPIView):
             offerer_name = getattr(self.request.user, "full_name", None) or self.request.user.email
             create_user_notification(
                 recipient=public_request.requester,
-                title="New Resource Offer Received 📦",
-                message=f"{offerer_name} offered a resource for your request '{public_request.title}'.",
+                title="New Resource Offer Received",
+                message=f"{offerer_name} offered an item for your Marketplace request '{public_request.title}'.",
+                priority="high",
+                sender=self.request.user,
+                category="resources",
+                action_url="/(app)/resources/requests",
+            )
+            create_user_notification(
+                recipient=self.request.user,
+                title="Marketplace Offer Sent",
+                message=f"Your offer for '{public_request.title}' has been sent. You will be notified when they respond.",
                 priority="normal",
                 sender=self.request.user,
                 category="resources",
@@ -240,6 +283,8 @@ class PublicResourceOfferStatusUpdateView(APIView):
                 }
             elif is_offerer and offer.status == PublicResourceOffer.Status.PENDING:
                 allowed_statuses = {PublicResourceOffer.Status.CANCELLED}
+            elif (is_requester or is_offerer) and offer.status == PublicResourceOffer.Status.ACCEPTED:
+                allowed_statuses = {PublicResourceOffer.Status.COMPLETED}
             else:
                 allowed_statuses = set()
 
@@ -275,7 +320,7 @@ class PublicResourceOfferChatMessageListView(generics.ListCreateAPIView):
             offer.offerer_id,
             offer.public_request.requester_id,
         }
-        if not is_participant or offer.status != PublicResourceOffer.Status.ACCEPTED:
+        if not is_participant or offer.status not in {PublicResourceOffer.Status.ACCEPTED, PublicResourceOffer.Status.COMPLETED}:
             raise PermissionDenied("This chat is not available to you.")
         return offer
 
@@ -285,8 +330,18 @@ class PublicResourceOfferChatMessageListView(generics.ListCreateAPIView):
             public_offer=offer
         )
 
+    def list(self, request, *args, **kwargs):
+        offer = self.get_offer()
+        res = super().list(request, *args, **kwargs)
+        if isinstance(res.data, dict):
+            res.data["partner_id"] = offer.public_request.requester_id if request.user.id == offer.offerer_id else offer.offerer_id
+            res.data["is_completed"] = offer.status == PublicResourceOffer.Status.COMPLETED
+        return res
+
     def perform_create(self, serializer):
         offer = self.get_offer()
+        if offer.status == PublicResourceOffer.Status.COMPLETED:
+            raise ValidationError({"detail": "This handover has been completed. Messaging is closed."})
         body = self.request.data.get("body", "")
         if isinstance(body, str):
             body = body.strip()
@@ -361,12 +416,21 @@ class ResourceInterestRequestCreateView(generics.CreateAPIView):
             requester_name = getattr(self.request.user, "full_name", None) or self.request.user.email
             create_user_notification(
                 recipient=resource.owner,
-                title="Item Interest Request 🛍️",
-                message=f"{requester_name} is interested in your listing '{resource.title}'.",
+                title="Item Interest Request",
+                message=f"{requester_name} requested your Marketplace listing '{resource.title}'.",
+                priority="high",
+                sender=self.request.user,
+                category="resources",
+                action_url="/(app)/resources/requests",
+            )
+            create_user_notification(
+                recipient=self.request.user,
+                title="Marketplace Request Sent",
+                message=f"Your interest request for '{resource.title}' was sent to the owner.",
                 priority="normal",
                 sender=self.request.user,
                 category="resources",
-                action_url=f"/(app)/resources/wanted/chat/{offer.id}",
+                action_url="/(app)/resources/requests",
             )
         except Exception:
             pass
@@ -422,7 +486,7 @@ class ResourceInterestRequestStatusUpdateView(APIView):
                 ResourceInterestRequest.Status.PENDING,
                 ResourceInterestRequest.Status.ACCEPTED,
             }:
-                allowed_statuses = {ResourceInterestRequest.Status.CANCELLED}
+                allowed_statuses = {ResourceInterestRequest.Status.CANCELLED, ResourceInterestRequest.Status.COMPLETED} if interest_request.status == ResourceInterestRequest.Status.ACCEPTED else {ResourceInterestRequest.Status.CANCELLED}
             else:
                 allowed_statuses = set()
 
@@ -478,8 +542,18 @@ class ResourceChatMessageListView(generics.ListCreateAPIView):
             interest_request=interest_request
         )
 
+    def list(self, request, *args, **kwargs):
+        ir = self.get_interest_request()
+        res = super().list(request, *args, **kwargs)
+        if isinstance(res.data, dict):
+            res.data["partner_id"] = ir.resource.owner_id if request.user.id == ir.requester_id else ir.requester_id
+            res.data["is_completed"] = ir.status == ResourceInterestRequest.Status.COMPLETED
+        return res
+
     def perform_create(self, serializer):
         interest_request = self.get_interest_request()
+        if interest_request.status == ResourceInterestRequest.Status.COMPLETED:
+            raise ValidationError({"detail": "This handover has been completed. Messaging is closed."})
         body = self.request.data.get("body", "")
         if isinstance(body, str):
             body = body.strip()

@@ -342,7 +342,7 @@ export default function PrintRequestDetailScreen() {
                 </Pressable>
               </View>
             )}
-            <ReportProfileButton kind="printer" targetUserId={request.printer.id} label="Report this printer" showReason style={{ alignSelf: "flex-start", marginTop: 8 }} />
+            <ReportProfileButton kind="printer" targetUserId={request.printer.id} label="Report this printer" showReason assumeEligible style={{ alignSelf: "flex-start", marginTop: 8 }} />
           </View>
         )}
       </ScrollView>

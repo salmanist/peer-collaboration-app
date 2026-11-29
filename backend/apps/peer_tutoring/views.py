@@ -40,7 +40,9 @@ from .serializers import (
 )
 
 
-from .lifecycle import auto_complete_expired_sessions, start_window  # noqa: E402
+import math
+
+from .lifecycle import auto_complete_expired_sessions, earliest_end_time, start_window  # noqa: E402
 
 
 def save_proof_files(profile, request):
@@ -58,9 +60,16 @@ def resubmit_for_review(profile, request):
         profile.is_approved = False
         profile.save(update_fields=["verification_status", "rejection_reason", "is_approved", "updated_at"])
     who = request.user.full_name or request.user.email
+    if profile.admin_suspended:
+        reason_note = f" (previously disabled: {profile.suspension_reason})" if profile.suspension_reason else " (previously disabled by admin)"
+        title = "Disabled Tutor Reapplied - Review Needed"
+        msg = f"{who}{reason_note} reapplied for tutor approval. Tap to review."
+    else:
+        title = "Tutor Application Updated - Review Needed" if was_pending else "Tutor Profile Updated - Review Needed"
+        msg = f"{who} updated their tutor {'application' if was_pending else 'profile and needs re-approval'}. Tap to review."
     notify_admins(
-        "Tutor Application Updated - Review Needed" if was_pending else "Tutor Profile Updated - Review Needed",
-        f"{who} updated their tutor {'application' if was_pending else 'profile and needs re-approval'}. Tap to review.",
+        title,
+        msg,
         sender=request.user,
         tab="tutoring",
         sub="tutors",
@@ -188,8 +197,10 @@ class TutorProofDocumentDeleteView(APIView):
     def delete(self, request, pk):
         doc = get_object_or_404(TutorProofDocument.objects.select_related("profile"), pk=pk, profile__user=request.user)
         profile = doc.profile
-        if profile.documents.count() <= 1 and not profile.proof_links:
-            raise ValidationError({"detail": "Keep at least one certificate or proof link, or add a link first."})
+        if profile.verification_status == TutorProfile.VerificationStatus.REJECTED:
+            raise ValidationError({"detail": "You cannot reapply because an administrator has already rejected your application. Only an administrator can enable your tutor profile."})
+        # Allow deleting any certificate (even the last one); saving the profile enforces >= 1 certificate.
+
         doc.file.delete(save=False)
         doc.delete()
         resubmit_for_review(profile, request)
@@ -217,6 +228,8 @@ class MyTutorProfileView(generics.RetrieveUpdateDestroyAPIView):
         a plain learner. Upcoming sessions they were due to teach are cancelled and the learners told;
         finished sessions and the reviews people left stay as history."""
         user = self.request.user
+        if instance.verification_status == TutorProfile.VerificationStatus.REJECTED:
+            raise ValidationError({"detail": "You cannot delete a rejected tutor application to reapply. Only an administrator can enable your tutor profile."})
         with transaction.atomic():
             cancel_upcoming_tutor_sessions(user, "they stopped being a tutor")
             instance.delete()
@@ -258,14 +271,25 @@ class TutoringSessionListCreateView(generics.ListCreateAPIView):
         try:
             learner_name = getattr(self.request.user, "full_name", None) or self.request.user.email
             subject = serializer.validated_data.get("subject", "Peer Tutoring")
+            when_str = timezone.localtime(session.scheduled_at).strftime("%b %d at %I:%M %p") if session.scheduled_at else "your chosen slot"
+            tutor_name = getattr(session.tutor, "full_name", None) or session.tutor.email
             create_user_notification(
                 recipient=session.tutor,
-                title="New Peer Tutoring Request 🎓",
-                message=f"{learner_name} requested a {subject} study session with you.",
+                title="New Peer Tutoring Request",
+                message=f"{learner_name} requested a {subject} study session with you ({when_str}).",
                 priority="high",
                 sender=self.request.user,
                 category="sessions",
                 action_url="/(app)/tutoring/sessions/mine?tab=tutor",
+            )
+            create_user_notification(
+                recipient=self.request.user,
+                title="Tutoring Session Booked",
+                message=f"You booked a {subject} tutoring session with {tutor_name} for {when_str}. You will receive a reminder 30 minutes before the session.",
+                priority="normal",
+                sender=self.request.user,
+                category="sessions",
+                action_url="/(app)/tutoring/sessions/mine?tab=learner",
             )
         except Exception:
             pass
@@ -369,6 +393,14 @@ class TutoringSessionStatusUpdateView(generics.UpdateAPIView):
                 raise ValidationError({"detail": "Only an accepted session can be completed."})
             if not session.started_at:
                 raise ValidationError({"detail": "The session has not been started yet. The tutor must press Start session first."})
+            half_time = earliest_end_time(session)
+            now = timezone.now()
+            if half_time and now < half_time:
+                remaining = max(1, math.ceil((half_time - now).total_seconds() / 60))
+                half_mins = (session.duration_minutes or 60) // 2
+                raise ValidationError({
+                    "detail": f"You can end the session after half its duration ({half_mins} min). Please wait {remaining} more min."
+                })
         else:
             raise ValidationError({"detail": "Invalid status transition."})
 

@@ -17,7 +17,7 @@ config.server.enhanceMiddleware = (middleware, server) => {
       response.writeHead(result.statusCode || 502, result.headers);
       result.pipe(response);
     });
-    upstream.setTimeout(45000, () => upstream.destroy(new Error("Backend timed out")));
+    upstream.setTimeout(180000, () => upstream.destroy(new Error("Backend timed out")));
     upstream.on("error", () => {
       if (response.headersSent) return response.destroy();
       response.writeHead(502, { "Content-Type": "application/json" });

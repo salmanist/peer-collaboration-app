@@ -164,7 +164,16 @@ export default function NoteDetailScreen() {
         {/* Print Option Link Card */}
         <Pressable
           style={[styles.card, styles.linkCard]}
-          onPress={() => router.push("/(app)/printing/new" as any)}
+          onPress={() => {
+            const firstFile = note.files?.[0];
+            const rawName = firstFile?.file ? firstFile.file.split("?")[0].split("/").pop() || note.title : "";
+            let cleanName = rawName;
+            try { cleanName = decodeURIComponent(rawName); } catch {}
+            router.push({
+              pathname: "/(app)/printing/new" as any,
+              params: firstFile ? { noteFileId: String(firstFile.id), noteFileName: cleanName || note.title } : {},
+            });
+          }}
         >
           <View style={styles.linkLeft}>
             <View style={styles.linkIconCircle}>

@@ -1,18 +1,41 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useState } from "react";
-import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Text, TextInput } from "../../../core/ui/AppText";
-import { colors } from "../../../core/ui/theme";
-import { submitProviderReview, submitStudentReview, type StudentRating, type StudentReviewSource } from "../data/reportsApi";
+import { colors as appColors } from "../../../core/ui/theme";
+import {
+  submitProviderReview,
+  submitStudentReview,
+  type StudentRating,
+  type StudentReviewSource,
+} from "../data/reportsApi";
 import { ReportProfileButton } from "./ReportProfileButton";
+
+const RATING_LABELS: Record<number, string> = {
+  1: "Needs Improvement",
+  2: "Fair Session",
+  3: "Good & Helpful",
+  4: "Very Good & Clear",
+  5: "Excellent & Inspiring!",
+};
 
 /** Stars + count of how providers rated a student ("New student" when nobody has yet). */
 export function StudentRatingBadge({ rating }: { rating?: StudentRating | null }) {
   if (!rating || !rating.count) return <Text style={styles.badgeText}>New student</Text>;
   return (
     <View style={styles.badge}>
-      <MaterialCommunityIcons name="star" size={14} color={colors.gold} />
+      <MaterialCommunityIcons name="star" size={14} color={appColors.gold} />
       <Text style={styles.badgeText}>
         {rating.average.toFixed(1)} ({rating.count})
       </Text>
@@ -20,7 +43,7 @@ export function StudentRatingBadge({ rating }: { rating?: StudentRating | null }
   );
 }
 
-/** Provider-side form shown after a finished service: rate the student and/or report them. */
+/** Provider-side / mutual rating bottom sheet matching the RateTutorModal design. */
 export function RateStudentModal({
   visible,
   onClose,
@@ -29,6 +52,7 @@ export function RateStudentModal({
   source,
   sourceId,
   asProvider = false,
+  subject,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -36,14 +60,54 @@ export function RateStudentModal({
   studentName: string;
   source: StudentReviewSource;
   sourceId: number;
-  /** true: a passenger rating the driver (no report button). */
+  /** true: a passenger rating the driver. */
   asProvider?: boolean;
+  /** Optional subject / badge label (e.g. course name for tutoring sessions). */
+  subject?: string;
 }) {
+  const insets = useSafeAreaInsets();
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+
+  const isTutoring = source === "tutoring";
+  const isPrinting = source === "printing";
+  const isRide = source === "ride" || source === "scheduled_ride" || source === "peer_lift";
+
+  const roleNoun = isTutoring
+    ? "Student"
+    : isPrinting
+    ? "Customer"
+    : isRide
+    ? asProvider
+      ? "Driver"
+      : "Passenger"
+    : asProvider
+    ? "Driver"
+    : "Student";
+
+  const sheetTitle = isTutoring
+    ? "Rate & Review Session"
+    : isPrinting
+    ? "Rate & Review Print Order"
+    : isRide
+    ? "Rate & Review Ride"
+    : "Rate & Review";
+
+  const subtitlePrefix = isTutoring
+    ? "How was your tutoring session with "
+    : isPrinting
+    ? "How was your print order with "
+    : isRide
+    ? "How was your ride with "
+    : "How was your experience with ";
+
+  const placeholder = isTutoring
+    ? "Feedback for Student (Share what went well or how the student participated...)"
+    : `Feedback for ${roleNoun} (Optional comment about the ${roleNoun.toLowerCase()}...)`;
+
+  const reportLabel = `Report this ${roleNoun.toLowerCase()}`;
 
   const submit = async () => {
     setIsSending(true);
@@ -51,7 +115,8 @@ export function RateStudentModal({
     try {
       const send = asProvider ? submitProviderReview : submitStudentReview;
       await send({ targetUserId: studentId, source, sourceId, rating, comment: comment.trim() });
-      setDone(true);
+      Alert.alert("Thank you!", "Your review has been submitted.");
+      onClose();
     } catch (err: any) {
       setError(err?.response?.data?.detail ?? "Couldn't submit your review. Please try again.");
     } finally {
@@ -60,70 +125,291 @@ export function RateStudentModal({
   };
 
   return (
-    <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <Text style={styles.title}>Rate {studentName}</Text>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <MaterialCommunityIcons name="close" size={22} color={colors.textMuted} />
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={styles.modalOverlay}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <Pressable style={styles.backdropTouch} onPress={onClose} />
+
+        {/* Bottom Sheet Container (Matches RateTutorModal) */}
+        <View
+          style={[
+            styles.sheetContainer,
+            { paddingBottom: Math.max(insets.bottom + 16, 24) },
+          ]}
+        >
+          {/* Grab Handle */}
+          <View style={styles.handleWrap}>
+            <View style={styles.grabHandle} />
+          </View>
+
+          {/* Header */}
+          <View style={styles.headerRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sheetTitle}>{sheetTitle}</Text>
+              <Text style={styles.sheetSubtitle}>
+                {subtitlePrefix}
+                <Text style={{ fontWeight: "700", color: appColors.primary }}>
+                  {studentName || `the ${roleNoun}`}
+                </Text>
+                ?
+              </Text>
+            </View>
+            <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
+              <MaterialCommunityIcons name="close" size={20} color={appColors.text} />
             </Pressable>
           </View>
 
-          {done ? (
-            <View style={styles.okBox}>
-              <MaterialCommunityIcons name="check-circle-outline" size={18} color={colors.success} />
-              <Text style={styles.okText}>Thanks, your review was saved.</Text>
-            </View>
-          ) : (
-            <>
-              {error ? <Text style={styles.errorText}>{error}</Text> : null}
-              <View style={styles.stars}>
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <Pressable key={n} onPress={() => setRating(n)} hitSlop={6}>
-                    <MaterialCommunityIcons name={n <= rating ? "star" : "star-outline"} size={34} color={colors.gold} />
-                  </Pressable>
-                ))}
-              </View>
-              <TextInput
-                style={styles.input}
-                value={comment}
-                onChangeText={setComment}
-                placeholder={asProvider ? "Optional comment about the driver" : "Optional comment about the student"}
-                placeholderTextColor={colors.textMuted}
-                maxLength={255}
+          {/* Subject Badge (Tutoring) */}
+          {subject ? (
+            <View style={styles.subjectBadge}>
+              <MaterialCommunityIcons
+                name="book-open-outline"
+                size={13}
+                color={appColors.primary}
+                style={{ marginRight: 5 }}
               />
-              <Pressable style={[styles.submit, isSending && { opacity: 0.6 }]} onPress={submit} disabled={isSending}>
-                {isSending ? <ActivityIndicator color={colors.white} /> : <Text style={styles.submitText}>Submit review</Text>}
-              </Pressable>
-            </>
-          )}
+              <Text style={styles.subjectBadgeText}>{subject}</Text>
+            </View>
+          ) : null}
 
+          {error ? (
+            <View style={styles.errorBanner}>
+              <MaterialCommunityIcons
+                name="alert-circle-outline"
+                size={16}
+                color={appColors.red700}
+                style={{ marginRight: 6 }}
+              />
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          ) : null}
+
+          {/* 5-Star Interactive Rating */}
+          <View style={styles.ratingSection}>
+            <View style={styles.starsRow}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <Pressable
+                  key={star}
+                  onPress={() => setRating(star)}
+                  style={styles.starTouch}
+                  hitSlop={6}
+                >
+                  <MaterialCommunityIcons
+                    name={star <= rating ? "star" : "star-outline"}
+                    size={36}
+                    color={appColors.gold}
+                  />
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.ratingLabel}>{RATING_LABELS[rating]}</Text>
+          </View>
+
+          {/* Review Input */}
+          <TextInput
+            style={[styles.commentInput, { marginTop: 14 }]}
+            value={comment}
+            onChangeText={setComment}
+            placeholder={placeholder}
+            placeholderTextColor={appColors.textMuted}
+            multiline
+            numberOfLines={3}
+            maxLength={255}
+          />
+
+          {/* Submit Button */}
+          <Pressable
+            style={[styles.submitBtn, isSending && styles.submitBtnDisabled]}
+            onPress={submit}
+            disabled={isSending}
+          >
+            {isSending ? (
+              <ActivityIndicator color={appColors.text} size="small" />
+            ) : (
+              <Text style={styles.submitBtnText}>Submit Rating & Review ⭐</Text>
+            )}
+          </Pressable>
+
+          {/* Report button appears immediately in sync with the modal */}
           <ReportProfileButton
             kind={asProvider ? "driver" : "student"}
             targetUserId={studentId}
-            label={asProvider ? "Report this driver" : "Report this student"}
+            label={reportLabel}
             showReason
-            style={{ alignSelf: "center", marginTop: 6 }}
+            assumeEligible
+            style={{ alignSelf: "center", marginTop: 4 }}
           />
+
+          {/* Maybe Later Button */}
+          <Pressable
+            style={styles.maybeLaterBtn}
+            onPress={onClose}
+            disabled={isSending}
+          >
+            <Text style={styles.maybeLaterText}>Maybe Later</Text>
+          </Pressable>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   badge: { flexDirection: "row", alignItems: "center", gap: 3 },
-  badgeText: { fontSize: 12, color: colors.textSecondary, fontWeight: "600" },
-  backdrop: { flex: 1, backgroundColor: "rgba(15,23,42,0.5)", alignItems: "center", justifyContent: "center", padding: 16 },
-  sheet: { width: "100%", maxWidth: 440, backgroundColor: colors.surface, borderRadius: 20, padding: 18 },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 },
-  title: { fontSize: 17, fontWeight: "800", color: colors.text, flex: 1 },
-  stars: { flexDirection: "row", justifyContent: "center", gap: 6, marginVertical: 10 },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, fontSize: 14, color: colors.text },
-  submit: { backgroundColor: colors.primary, borderRadius: 12, paddingVertical: 13, alignItems: "center", marginTop: 12 },
-  submitText: { color: colors.white, fontWeight: "800", fontSize: 15 },
-  errorText: { color: colors.red700, fontSize: 13, fontWeight: "600" },
-  okBox: { flexDirection: "row", gap: 8, alignItems: "center", paddingVertical: 8 },
-  okText: { color: colors.text, fontWeight: "600" },
+  badgeText: { fontSize: 12, color: appColors.textSecondary, fontWeight: "600" },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: appColors.inkA08,
+    justifyContent: "flex-end",
+  },
+  backdropTouch: {
+    flex: 1,
+  },
+  sheetContainer: {
+    backgroundColor: appColors.white,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    maxHeight: "85%",
+    shadowColor: appColors.black,
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.035,
+    shadowRadius: 16,
+    elevation: 20,
+  },
+  handleWrap: {
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  grabHandle: {
+    width: 44,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: appColors.border,
+  },
+  headerRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 10,
+  },
+  sheetTitle: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: appColors.text,
+    letterSpacing: -0.3,
+  },
+  sheetSubtitle: {
+    fontSize: 13,
+    color: appColors.textSecondary,
+    marginTop: 3,
+    lineHeight: 18,
+  },
+  closeBtn: {
+    padding: 6,
+    borderRadius: 16,
+    backgroundColor: appColors.border,
+    marginLeft: 10,
+  },
+  subjectBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    backgroundColor: appColors.surfaceMuted,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: appColors.border,
+    marginBottom: 14,
+  },
+  subjectBadgeText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: appColors.primary,
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: appColors.red50,
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: appColors.red300,
+  },
+  errorText: {
+    color: appColors.red700,
+    fontSize: 13,
+    flex: 1,
+  },
+  ratingSection: {
+    alignItems: "center",
+    backgroundColor: appColors.background,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: appColors.border,
+    marginBottom: 14,
+  },
+  starsRow: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 8,
+    marginBottom: 6,
+  },
+  starTouch: {
+    padding: 4,
+  },
+  ratingLabel: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: appColors.text,
+  },
+  commentInput: {
+    backgroundColor: appColors.background,
+    borderWidth: 1,
+    borderColor: appColors.border,
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 13,
+    color: appColors.text,
+    height: 72,
+    textAlignVertical: "top",
+    marginBottom: 16,
+  },
+  submitBtn: {
+    backgroundColor: appColors.gold,
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: "center",
+    shadowColor: appColors.gold,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.035,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  submitBtnDisabled: {
+    opacity: 0.6,
+  },
+  submitBtnText: {
+    color: appColors.text,
+    fontSize: 15,
+    fontWeight: "800",
+    letterSpacing: 0.2,
+  },
+  maybeLaterBtn: {
+    paddingVertical: 10,
+    alignItems: "center",
+    marginTop: 8,
+  },
+  maybeLaterText: {
+    color: appColors.textSecondary,
+    fontSize: 13,
+    fontWeight: "600",
+  },
 });

@@ -16,6 +16,14 @@ def session_end(session):
     return session.scheduled_at + timedelta(minutes=session.duration_minutes or 60)
 
 
+def earliest_end_time(session):
+    """A started session can only be ended once at least half of its duration has elapsed."""
+    if not session.started_at:
+        return None
+    half_minutes = (session.duration_minutes or 60) / 2
+    return session.started_at + timedelta(minutes=half_minutes)
+
+
 def start_window(session):
     return session.scheduled_at - START_EARLY, session_end(session) + GRACE
 

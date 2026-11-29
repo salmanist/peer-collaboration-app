@@ -58,12 +58,13 @@ export interface PaginatedLostAndFoundItems {
   results: LostAndFoundItem[];
 }
 
-export type ItemClaimStatus = "pending" | "accepted" | "declined" | "withdrawn";
+export type ItemClaimStatus = "pending" | "accepted" | "declined" | "withdrawn" | "resolved";
 
 export interface ItemClaim {
   id: number;
   item_id: number;
   item_title: string;
+  item_status?: LostAndFoundStatus;
   item_post_type: LostAndFoundPostType;
   item_location: string;
   item_image: string | null;

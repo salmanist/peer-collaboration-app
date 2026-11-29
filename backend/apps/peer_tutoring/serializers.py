@@ -37,9 +37,9 @@ class SessionReviewSerializer(serializers.ModelSerializer):
         return value
 
 
-MAX_PROOF_FILES = 10
+MAX_PROOF_FILES = 5
 MAX_PROOF_LINKS = 5
-MAX_PROOF_BYTES = 10 * 1024 * 1024
+MAX_PROOF_BYTES = 25 * 1024 * 1024
 PROOF_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png")
 
 
@@ -130,20 +130,46 @@ class TutorProfileSerializer(serializers.ModelSerializer):
 
     def to_internal_value(self, data):
         # Multipart sends list/JSON fields as strings: accept proof_links as JSON or repeated keys.
+        # Avoid data.copy() on QueryDict containing TemporaryUploadedFile (>2.5MB), which crashes deepcopy.
         if hasattr(data, "getlist") and "proof_links" in data:
             import json
+            from django.http import QueryDict
 
-            data = data.copy()
-            raw = data.getlist("proof_links")
+            mutable = QueryDict(mutable=True)
+            for key in data:
+                if key == "documents":
+                    continue
+                mutable.setlist(key, data.getlist(key))
+            raw = mutable.getlist("proof_links")
             if len(raw) == 1 and raw[0].strip().startswith("["):
                 try:
                     raw = json.loads(raw[0])
                 except ValueError:
                     raise serializers.ValidationError({"proof_links": "Invalid links."})
-            data.setlist("proof_links", raw)
+            normalized = []
+            for item in raw:
+                if isinstance(item, str):
+                    s = item.strip()
+                    if s and not s.lower().startswith(("http://", "https://")):
+                        s = f"https://{s}"
+                    if s:
+                        normalized.append(s)
+            mutable.setlist("proof_links", normalized)
+            data = mutable
         return super().to_internal_value(data)
 
+    def validate_proof_links(self, links):
+        from urllib.parse import urlparse
+
+        for url in links or []:
+            host = (urlparse(url).hostname or "").lower()
+            if host != "linkedin.com" and not host.endswith(".linkedin.com"):
+                raise serializers.ValidationError("Only LinkedIn URLs (linkedin.com) are allowed for proof links.")
+        return links
+
     def validate(self, attrs):
+        if self.instance is not None and self.instance.verification_status == TutorProfile.VerificationStatus.REJECTED:
+            raise serializers.ValidationError({"detail": "You cannot reapply because an administrator has already rejected your application. Only an administrator can enable your tutor profile."})
         attrs["is_free"] = True
         attrs["hourly_fee"] = None
         if self.instance is not None and self.instance.admin_suspended:
@@ -151,23 +177,22 @@ class TutorProfileSerializer(serializers.ModelSerializer):
 
         request = self.context.get("request")
         files = request.FILES.getlist("documents") if request else []
-        if len(files) > MAX_PROOF_FILES:
-            raise serializers.ValidationError({"documents": f"Upload at most {MAX_PROOF_FILES} files."})
+        existing = self.instance.documents.count() if self.instance else 0
+        if existing + len(files) > MAX_PROOF_FILES:
+            raise serializers.ValidationError(
+                {"documents": f"Upload at most {MAX_PROOF_FILES} certificates. For more, add a LinkedIn URL."}
+            )
         for f in files:
             if not f.name.lower().endswith(PROOF_EXTENSIONS):
                 raise serializers.ValidationError({"documents": "Only PDF, JPG or PNG files are allowed."})
             if f.size > MAX_PROOF_BYTES:
-                raise serializers.ValidationError({"documents": "Each file must be 10MB or smaller."})
+                raise serializers.ValidationError({"documents": "Each file must be 25MB or smaller."})
 
-        # A submission (new, or resubmission after rejection) needs proof: new files/links or ones already on file.
-        resubmitting = self.instance is None or self.instance.verification_status == TutorProfile.VerificationStatus.REJECTED
-        if resubmitting:
-            links = attrs.get("proof_links", self.instance.proof_links if self.instance else [])
-            existing = self.instance.documents.count() if self.instance else 0
-            if not files and not links and not existing:
-                raise serializers.ValidationError(
-                    {"documents": "Upload at least one certificate or add a proof link."}
-                )
+        # Saving or submitting a tutor profile always requires at least one certificate file.
+        if existing + len(files) < 1:
+            raise serializers.ValidationError(
+                {"documents": "Please attach at least one certificate file."}
+            )
         return attrs
 
 

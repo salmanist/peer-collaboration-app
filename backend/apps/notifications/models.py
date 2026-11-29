@@ -18,6 +18,7 @@ class CampusNotification(models.Model):
     action_url = models.CharField(max_length=500, blank=True, null=True)
     # Critical (e.g. security) notices cannot be dismissed or cleared until the user acknowledges them.
     requires_ack = models.BooleanField(default=False)
+    is_highlight = models.BooleanField(default=False)
     image = models.ImageField(upload_to="notifications/", null=True, blank=True)
 
     # When target_user is null, this is a platform-wide broadcast.
@@ -87,10 +88,13 @@ def create_user_notification(
     requires_ack: bool = False,
 ) -> CampusNotification:
     """Helper to dispatch a personal in-app alert & notification to a student."""
+    from accounts.models import User as AccountsUser
+    safe_sender = sender if isinstance(sender, AccountsUser) else None
+    safe_recipient = recipient if isinstance(recipient, AccountsUser) else None
     return CampusNotification.objects.create(
         category=category,
-        target_user=recipient,
-        created_by=sender,
+        target_user=safe_recipient,
+        created_by=safe_sender,
         title=title,
         message=message,
         priority=priority,

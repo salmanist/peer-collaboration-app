@@ -57,7 +57,7 @@ const shareExchangeOptions: { value: ResourceExchangeType; label: string }[] = [
 const requestExchangeOptions: { value: ResourceExchangeType; label: string }[] = [
   { value: "free", label: "Get Free" },
   { value: "sell", label: "Buy" },
-  { value: "borrow" as any, label: "Borrow" },
+  { value: "lend", label: "Borrow" },
   { value: "rent", label: "Rent" },
   { value: "exchange", label: "Exchange" },
 ];
@@ -71,11 +71,12 @@ function getCreateErrorMessage(error: unknown) {
     return "Cannot reach the server. Please check your connection.";
   }
 
-  const detail = error.response.data?.detail;
-  if (typeof detail === "string") {
-    return detail;
+  const data = error.response.data;
+  if (typeof data?.detail === "string") return data.detail;
+  if (data && typeof data === "object") {
+    const first = Object.values(data).flat().find((v) => typeof v === "string");
+    if (typeof first === "string") return first;
   }
-
   return "Please check the information and try again.";
 }
 
@@ -142,6 +143,7 @@ export default function CreateResourceScreen() {
           description: cleanDescription,
           category,
           desired_exchange_type: exchangeType,
+          image: selectedImage || undefined,
         });
       }
       invalidateResourceListings();
@@ -325,25 +327,6 @@ export default function CreateResourceScreen() {
               />
             )}
 
-            <Text style={styles.label}>Photo (optional)</Text>
-            {selectedImage ? (
-              <View style={styles.imagePreviewContainer}>
-                <Image source={{ uri: selectedImage.uri }} style={styles.imagePreview} />
-                <Pressable style={styles.removeImageButton} onPress={() => setSelectedImage(null)}>
-                  <View style={{ flexDirection: "row", alignItems: "center" }}>
-                    <MaterialCommunityIcons name="close" size={14} color={appColors.red700} style={{ marginRight: 4 }} />
-                    <Text style={styles.removeImageText}>Remove Photo</Text>
-                  </View>
-                </Pressable>
-              </View>
-            ) : (
-              <Pressable style={styles.imagePickerButton} onPress={() => setIsImagePickerOpen(true)}>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
-                  <MaterialCommunityIcons name="camera-plus-outline" size={18} color={appColors.primary} style={{ marginRight: 6 }} />
-                  <Text style={styles.imagePickerButtonText}>Add Photo (Camera or Gallery)</Text>
-                </View>
-              </Pressable>
-            )}
           </>
         ) : (
           <>
@@ -365,6 +348,26 @@ export default function CreateResourceScreen() {
               })}
             </View>
           </>
+        )}
+
+        <Text style={styles.label}>Photo (optional)</Text>
+        {selectedImage ? (
+          <View style={styles.imagePreviewContainer}>
+            <Image source={{ uri: selectedImage.uri }} style={styles.imagePreview} />
+            <Pressable style={styles.removeImageButton} onPress={() => setSelectedImage(null)}>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <MaterialCommunityIcons name="close" size={14} color={appColors.red700} style={{ marginRight: 4 }} />
+                <Text style={styles.removeImageText}>Remove Photo</Text>
+              </View>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable style={styles.imagePickerButton} onPress={() => setIsImagePickerOpen(true)}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
+              <MaterialCommunityIcons name="camera-plus-outline" size={18} color={appColors.primary} style={{ marginRight: 6 }} />
+              <Text style={styles.imagePickerButtonText}>Add Photo (Camera or Gallery)</Text>
+            </View>
+          </Pressable>
         )}
 
         <TextInput

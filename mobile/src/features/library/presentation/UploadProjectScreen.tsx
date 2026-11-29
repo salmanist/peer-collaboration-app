@@ -45,7 +45,11 @@ export default function UploadProjectScreen() {
 
   const pickFiles = async () => {
     const result = await DocumentPicker.getDocumentAsync({ multiple: true });
-    if (!result.canceled) setFiles((prev) => [...prev, ...result.assets]);
+    if (result.canceled) return;
+    const tooBig = result.assets.filter((a) => a.size != null && a.size > 25 * 1024 * 1024);
+    const ok = result.assets.filter((a) => a.size == null || a.size <= 25 * 1024 * 1024);
+    if (tooBig.length) Alert.alert("Some files weren't added", `${tooBig.map((a) => a.name).join(", ")} ${tooBig.length > 1 ? "are" : "is"} larger than 25MB.`);
+    if (ok.length) setFiles((prev) => [...prev, ...ok]);
   };
 
   const removeFile = (index: number) => {

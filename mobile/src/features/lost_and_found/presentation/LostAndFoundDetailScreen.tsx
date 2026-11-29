@@ -19,6 +19,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useSessionStore } from "../../../core/auth/session";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 import { useDataStore } from "../../../core/store/DataStoreContext";
 import { LostAndFoundDetailSkeleton } from "../../../core/components/Skeleton";
 import { API_BASE_URL } from "../../../core/network/apiClient";
@@ -406,6 +407,13 @@ export default function LostAndFoundDetailScreen() {
                 </Text>
               </Pressable>
             )}
+            <ReportProfileButton
+              kind="lost_and_found"
+              targetUserId={item.poster_id}
+              contextKey={`lf_item:${item.id}`}
+              label="Report this user"
+              style={{ alignSelf: "center", marginTop: 10 }}
+            />
           </View>
         )}
       </ScrollView>

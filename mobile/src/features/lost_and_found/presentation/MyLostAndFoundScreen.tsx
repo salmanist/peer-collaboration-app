@@ -1,8 +1,8 @@
 import { colors as appColors, headerGrow } from "../../../core/ui/theme";
 import { goBack } from "../../../core/navigation/goBack";
 import { Text } from "../../../core/ui/AppText";
-import { router } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -32,6 +32,7 @@ import type { ItemClaim, LostAndFoundItem } from "../lostAndFound";
 import { useLostAndFoundNotificationStore } from "../lostAndFoundNotifications";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
 import { confirmAction } from "../../../core/ui/confirmAction";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 
 type TabType = "my_notices" | "incoming_claims" | "my_claims";
 
@@ -66,9 +67,11 @@ export default function MyLostAndFoundScreen() {
 
   const topOffset = insets.top > 0 ? insets.top : (Platform.OS === "android" ? (StatusBar.currentHeight || 0) : 0);
 
+  const hasLoadedRef = useRef(Boolean(cachedMyNotices && cachedMyNotices.length > 0));
+
   const loadData = useCallback(async (shouldRefresh: boolean = false) => {
     try {
-      if (!shouldRefresh && !myNotices.length) setIsLoading(true);
+      if (!shouldRefresh && !hasLoadedRef.current) setIsLoading(true);
       const [noticesRes, incomingRes, myClaimsRes] = await Promise.all([
         fetchMyLostAndFoundItems(),
         fetchIncomingItemClaims(),
@@ -79,6 +82,7 @@ export default function MyLostAndFoundScreen() {
       setMyLostAndFoundItems(noticesRes.results);
       setIncomingClaims(incomingRes.results);
       setMyClaims(myClaimsRes.results);
+      hasLoadedRef.current = true;
       setErrorMessage("");
     } catch {
       setErrorMessage("Could not load your lost and found activity.");
@@ -86,14 +90,14 @@ export default function MyLostAndFoundScreen() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [myNotices.length, setMyLostAndFoundItems]);
+  }, [setMyLostAndFoundItems]);
 
-  useEffect(() => {
-    markClaimsSeen();
-    if (!cachedMyNotices || cachedMyNotices.length === 0) {
-      void loadData();
-    }
-  }, [cachedMyNotices, loadData, markClaimsSeen]);
+  useFocusEffect(
+    useCallback(() => {
+      markClaimsSeen();
+      void loadData(hasLoadedRef.current);
+    }, [loadData, markClaimsSeen]),
+  );
 
   const onRefresh = () => {
     setIsRefreshing(true);
@@ -101,7 +105,7 @@ export default function MyLostAndFoundScreen() {
     void loadData(true);
   };
 
-  const handleClaimStatus = async (claimId: number, status: "accepted" | "declined") => {
+  const handleClaimStatus = async (claimId: number, status: "accepted" | "declined" | "resolved") => {
     try {
       await updateItemClaimStatus(claimId, status);
       void loadData(true);
@@ -409,9 +413,9 @@ export default function MyLostAndFoundScreen() {
                   </Pressable>
                 </View>
               ) : item.status === "accepted" ? (
-                <View style={{ marginTop: 10 }}>
+                <View style={{ marginTop: 10, flexDirection: "row", gap: 8 }}>
                   <Pressable
-                    style={styles.chatBtn}
+                    style={[styles.chatBtn, { flex: 1 }]}
                     onPress={() =>
                       router.push({
                         pathname: "/(app)/lost-and-found/chat/[claimId]" as any,
@@ -421,9 +425,37 @@ export default function MyLostAndFoundScreen() {
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
                       <MaterialCommunityIcons name="chat-outline" size={15} color={appColors.white} style={{ marginRight: 5 }} />
-                      <Text style={styles.chatBtnText}>Open Handover Chat</Text>
+                      <Text style={styles.chatBtnText}>{item.item_status === "resolved" ? "Chat History" : "Open Live Chat"}</Text>
                     </View>
                   </Pressable>
+                  {item.item_status === "resolved" ? (
+                    <ReportProfileButton
+                      kind="lost_and_found"
+                      targetUserId={item.claimant_id}
+                      contextKey={`claim:${item.id}`}
+                      label="Report"
+                      assumeEligible
+                      showReportedBadge
+                      style={{ flex: 1, borderWidth: 1, borderColor: appColors.red300, backgroundColor: appColors.red50, borderRadius: 10, justifyContent: "center", alignItems: "center", paddingVertical: 10 }}
+                    />
+                  ) : (
+                    <Pressable
+                      style={[styles.chatBtn, { flex: 1, backgroundColor: appColors.primary }]}
+                      onPress={() =>
+                        confirmAction(
+                          "Complete Handover?",
+                          "Mark this Lost & Found handover as completed? Messaging will close, while chat history and Report remain available.",
+                          () => handleClaimStatus(item.id, "resolved"),
+                          "Mark Completed",
+                        )
+                      }
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
+                        <MaterialCommunityIcons name="check-circle-outline" size={15} color={appColors.white} style={{ marginRight: 5 }} />
+                        <Text style={styles.chatBtnText}>Mark Completed</Text>
+                      </View>
+                    </Pressable>
+                  )}
                 </View>
               ) : null}
             </View>
@@ -471,9 +503,9 @@ export default function MyLostAndFoundScreen() {
               <Text style={styles.claimBodyText}>"{item.message}"</Text>
 
               {item.status === "accepted" ? (
-                <View style={{ marginTop: 10 }}>
+                <View style={{ marginTop: 10, flexDirection: "row", gap: 8 }}>
                   <Pressable
-                    style={styles.chatBtn}
+                    style={[styles.chatBtn, { flex: 1 }]}
                     onPress={() =>
                       router.push({
                         pathname: "/(app)/lost-and-found/chat/[claimId]" as any,
@@ -483,9 +515,37 @@ export default function MyLostAndFoundScreen() {
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
                       <MaterialCommunityIcons name="chat-outline" size={15} color={appColors.white} style={{ marginRight: 5 }} />
-                      <Text style={styles.chatBtnText}>Open Handover Chat</Text>
+                      <Text style={styles.chatBtnText}>{item.item_status === "resolved" ? "Chat History" : "Open Live Chat"}</Text>
                     </View>
                   </Pressable>
+                  {item.item_status === "resolved" ? (
+                    <ReportProfileButton
+                      kind="lost_and_found"
+                      targetUserId={item.poster_id}
+                      contextKey={`claim:${item.id}`}
+                      label="Report"
+                      assumeEligible
+                      showReportedBadge
+                      style={{ flex: 1, borderWidth: 1, borderColor: appColors.red300, backgroundColor: appColors.red50, borderRadius: 10, justifyContent: "center", alignItems: "center", paddingVertical: 10 }}
+                    />
+                  ) : (
+                    <Pressable
+                      style={[styles.chatBtn, { flex: 1, backgroundColor: appColors.primary }]}
+                      onPress={() =>
+                        confirmAction(
+                          "Complete Handover?",
+                          "Mark this Lost & Found handover as completed? Messaging will close, while chat history and Report remain available.",
+                          () => handleClaimStatus(item.id, "resolved"),
+                          "Mark Completed",
+                        )
+                      }
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
+                        <MaterialCommunityIcons name="check-circle-outline" size={15} color={appColors.white} style={{ marginRight: 5 }} />
+                        <Text style={styles.chatBtnText}>Mark Completed</Text>
+                      </View>
+                    </Pressable>
+                  )}
                 </View>
               ) : null}
             </View>

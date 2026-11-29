@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 
-from .models import EmailVerification, StudentRoster, User
+from .models import AdminAccount, EmailVerification, StudentRoster, User
 
 
 @admin.register(User)
@@ -56,3 +56,9 @@ class AuditLogAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(AdminAccount)
+class AdminAccountAdmin(admin.ModelAdmin):
+    list_display = ["email", "full_name", "is_active", "password_updated_at", "updated_at"]
+    search_fields = ["email", "full_name"]

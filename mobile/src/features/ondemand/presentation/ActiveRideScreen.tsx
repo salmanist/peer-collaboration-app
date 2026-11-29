@@ -332,7 +332,7 @@ export default function ActiveRideScreen({ embedded = false, initialRide, onClos
             <Text style={styles.paymentNote}>
               Pay the fuel contribution directly to your driver in cash upon completion.
             </Text>
-            <ReportProfileButton kind="driver" targetUserId={ride.driver.id} label="Report this driver" style={{ alignSelf: "flex-start" }} />
+            <ReportProfileButton kind="driver" targetUserId={ride.driver.id} label="Report this driver" assumeEligible style={{ alignSelf: "flex-start" }} />
             {ride.status === "completed" ? (
               <>
                 <RatingPair ratings={ride.ratings} />

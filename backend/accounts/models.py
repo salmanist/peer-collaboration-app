@@ -106,7 +106,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     failed_logins = models.PositiveSmallIntegerField(default=0)
     locked_until = models.DateTimeField(null=True, blank=True)
     # Set when reports got the account disabled; login then says so instead of 'invalid credentials'.
+    # Set when reports got the account disabled; login then says so instead of 'invalid credentials'.
     disabled_reason = models.CharField(max_length=255, blank=True, default="")
+    # Optional admin-granted semester extension (e.g. "FA27") for students covering an extra/failed subject.
+    active_until_session = models.CharField(max_length=16, blank=True, default="")
 
     @property
     def is_admin(self) -> bool:
@@ -257,3 +260,67 @@ class AuditLog(models.Model):
 
     def delete(self, *args, **kwargs):
         raise PermissionError("Audit log entries cannot be deleted.")
+
+
+class AdminAccount(models.Model):
+    """Completely independent Neon table for platform administrator accounts (not linked to accounts_user)."""
+
+    email = models.EmailField(unique=True)
+    full_name = models.CharField(max_length=150, blank=True, default="")
+    password = models.CharField(max_length=255, blank=True, default="")
+    is_active = models.BooleanField(default=True)
+    session_version = models.PositiveIntegerField(default=0)
+    failed_logins = models.PositiveSmallIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    password_updated_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "admin_accounts"
+        ordering = ["email"]
+
+    # Django/DRF auth interface compatibility
+    is_authenticated = True
+    is_anonymous = False
+    is_staff = True
+    is_email_verified = True
+    role = "admin"
+    department = ""
+    dept_name = ""
+    dept_id = None
+    enrollment_year = ""
+    roll_number = ""
+    roll_no = ""
+    phone_number = ""
+    gender = "other"
+
+    @property
+    def is_admin(self) -> bool:
+        return bool(self.is_active)
+
+    @property
+    def display_name(self) -> str:
+        return (self.full_name or "").strip() or self.email.split("@")[0].replace(".", " ").replace("_", " ").title()
+
+    def set_password(self, raw_password: str) -> None:
+        from django.contrib.auth.hashers import make_password
+        self.password = make_password(raw_password)
+
+    def check_password(self, raw_password: str) -> bool:
+        from django.contrib.auth.hashers import check_password
+        if not self.password:
+            return False
+        raw = self.password.strip()
+        if not raw.startswith(("argon2$", "pbkdf2_sha256$", "bcrypt_sha256$", "scrypt$")):
+            # Allow direct plain-text password edits in Neon; auto-hash on match.
+            if raw == raw_password:
+                self.set_password(raw_password)
+                self.password_updated_at = timezone.now()
+                self.save(update_fields=["password", "password_updated_at", "updated_at"])
+                return True
+            return False
+        return check_password(raw_password, raw)
+
+    def __str__(self):
+        return f"AdminAccount({self.email})"

@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { apiClient } from "../../../core/network/apiClient";
 
 export type RideRole = "driver" | "rider";
@@ -244,19 +245,24 @@ export async function sendPeerRideChatMessage(
     const filename = payload.imageUri.split("/").pop() || "chat.jpg";
     const extension = filename.split(".").pop()?.toLowerCase();
     const type = extension === "png" ? "image/png" : "image/jpeg";
-    form.append("image", {
-      uri: payload.imageUri,
-      name: filename,
-      type,
-    } as any);
+    if (Platform.OS === "web") {
+      const resp = await fetch(payload.imageUri);
+      const blob = await resp.blob();
+      const safeName = filename.includes(".") ? filename : `${filename}.jpg`;
+      form.append("image", blob, safeName);
+    } else {
+      form.append("image", {
+        uri: payload.imageUri,
+        name: filename,
+        type,
+      } as any);
+    }
   }
 
   const { data } = await apiClient.post<PeerRideChatMessage>(
     `/ondemand/peer-requests/${requestId}/messages/`,
     form,
-    {
-      headers: { "Content-Type": "multipart/form-data" },
-    },
+    Platform.OS === "web" ? undefined : { headers: { "Content-Type": "multipart/form-data" } },
   );
   return data;
 }

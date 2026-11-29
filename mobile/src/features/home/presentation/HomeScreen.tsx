@@ -32,6 +32,8 @@ import { useResourceNotificationStore } from "../../resources/resourceNotificati
 import { useLostAndFoundNotificationStore } from "../../lost_and_found/lostAndFoundNotifications";
 import { useTutoringNotificationStore } from "../../tutoring/tutoringNotifications";
 import { useCampusNotificationStore } from "../../notifications/useCampusNotificationStore";
+import { fetchCampusHighlights, type CampusNotificationItem } from "../../notifications/data/notificationsApi";
+import { API_BASE_URL } from "../../../core/network/apiClient";
 import { fetchResourceListings } from "../../resources/data/resourcesApi";
 import { fetchTutors } from "../../tutoring/data/tutoringApi";
 import { fetchLostAndFoundItems } from "../../lost_and_found/data/lostAndFoundApi";
@@ -53,6 +55,14 @@ interface CampusSpotlightEvent {
   venue: string;
   description: string;
   ctaText: string;
+  imageUrl?: string | null;
+}
+
+function resolveHighlightImageUrl(imagePath?: string | null): string | null {
+  if (!imagePath) return null;
+  if (imagePath.startsWith("http://") || imagePath.startsWith("https://")) return imagePath;
+  const host = API_BASE_URL.replace(/\/api\/?$/, "");
+  return `${host}${imagePath.startsWith("/") ? "" : "/"}${imagePath}`;
 }
 
 const ALL_CAMPUS_EVENTS: CampusSpotlightEvent[] = [
@@ -103,7 +113,28 @@ export default function HomeScreen() {
   const [serviceQuery, setServiceQuery] = useState("");
   const [showAllActivity, setShowAllActivity] = useState(false);
 
-  const upcomingEvents = ALL_CAMPUS_EVENTS;
+  const [highlightBroadcasts, setHighlightBroadcasts] = useState<CampusNotificationItem[]>([]);
+  const upcomingEvents = useMemo<CampusSpotlightEvent[]>(() => {
+    const dynamicHighlights: CampusSpotlightEvent[] = highlightBroadcasts.map((item) => ({
+      id: `broadcast-${item.id}`,
+      tag: "Campus Highlight",
+      icon: "bullhorn-outline",
+      title: item.title,
+      eventDate: item.created_at,
+      dateTime: new Date(item.created_at).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      venue: item.created_by_name || "LGU Administration",
+      description: item.message,
+      ctaText: "View Details",
+      imageUrl: resolveHighlightImageUrl(item.image),
+    }));
+    return [...dynamicHighlights, ...ALL_CAMPUS_EVENTS];
+  }, [highlightBroadcasts]);
   const cardWidth = Math.max(width - 40, 250);
 
   const [selectedEventForModal, setSelectedEventForModal] = useState<CampusSpotlightEvent | null>(null);
@@ -120,9 +151,14 @@ export default function HomeScreen() {
   const [participationState, setParticipationState] = useState<{ userId: number; data: Participation } | null>(null);
   useFocusEffect(useCallback(() => {
     let mounted = true;
-    if (user?.id) void fetchParticipation().then(data => {
-      if (mounted) setParticipationState({ userId: user.id, data });
-    });
+    if (user?.id) {
+      void fetchParticipation().then(data => {
+        if (mounted) setParticipationState({ userId: user.id, data });
+      });
+      void fetchCampusHighlights().then(items => {
+        if (mounted) setHighlightBroadcasts(items);
+      }).catch(() => {});
+    }
     return () => { mounted = false; };
   }, [user?.id]));
   const visitCounts = useModuleUsageStore((state) => state.visitCounts);
@@ -460,7 +496,7 @@ export default function HomeScreen() {
           scrollEventThrottle={16}
         >
           {upcomingEvents.map((evt, idx) => {
-            const evtImage = idx === 0 ? CARNIVAL_IMAGE : idx === 1 ? TECH_TALK_IMAGE : MIDTERMS_IMAGE;
+            const evtImage = evt.imageUrl ? { uri: evt.imageUrl } : idx % 3 === 0 ? CARNIVAL_IMAGE : idx % 3 === 1 ? TECH_TALK_IMAGE : MIDTERMS_IMAGE;
             return (
               <Pressable
                 key={evt.id}
@@ -648,6 +684,13 @@ export default function HomeScreen() {
                 </View>
               </View>
 
+              {selectedEventForModal.imageUrl ? (
+                <Image
+                  source={{ uri: selectedEventForModal.imageUrl }}
+                  style={{ width: "100%", height: 240, borderRadius: 12, marginBottom: 12, backgroundColor: appColors.surfaceMuted }}
+                  resizeMode="contain"
+                />
+              ) : null}
               <Text style={styles.eventModalDesc}>{selectedEventForModal.description}</Text>
 
               <Pressable

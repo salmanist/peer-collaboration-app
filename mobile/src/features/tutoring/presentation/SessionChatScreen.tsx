@@ -69,6 +69,12 @@ export function SessionChatScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 15000);
+    return () => clearInterval(id);
+  }, []);
   const [showRatingModal, setShowRatingModal] = useState(false);
   const [hasAutoPromptedReview, setHasAutoPromptedReview] = useState(false);
   const [showLearnerReview, setShowLearnerReview] = useState(false);
@@ -353,22 +359,30 @@ export function SessionChatScreen() {
               </View>
             </Pressable>
           ) : null}
-          {session.started_at && !isUserLearner ? (
-          <Pressable
-            style={styles.completeChatSessionBtn}
-            onPress={handleManualComplete}
-            disabled={isCompleting}
-          >
-            {isCompleting ? (
-              <ActivityIndicator size="small" color={appColors.text} />
-            ) : (
-              <View style={{ flexDirection: "row", alignItems: "center" }}>
-                <MaterialCommunityIcons name="check-circle-outline" size={15} color={appColors.text} style={{ marginRight: 4 }} />
-                <Text style={styles.completeChatSessionBtnText}>Mark Completed</Text>
-              </View>
-            )}
-          </Pressable>
-          ) : null}
+          {session.started_at ? (() => {
+            const durationMins = session.duration_minutes || 60;
+            const canEndAt = new Date(session.started_at).getTime() + (durationMins / 2) * 60 * 1000;
+            const canEnd = nowMs >= canEndAt;
+            const minsLeft = Math.max(1, Math.ceil((canEndAt - nowMs) / 60000));
+            return (
+              <Pressable
+                style={[styles.completeChatSessionBtn, (!canEnd || isCompleting) && { opacity: 0.45 }]}
+                onPress={handleManualComplete}
+                disabled={!canEnd || isCompleting}
+              >
+                {isCompleting ? (
+                  <ActivityIndicator size="small" color={appColors.text} />
+                ) : (
+                  <View style={{ flexDirection: "row", alignItems: "center" }}>
+                    <MaterialCommunityIcons name="check-circle-outline" size={15} color={appColors.text} style={{ marginRight: 4 }} />
+                    <Text style={styles.completeChatSessionBtnText}>
+                      {canEnd ? "Mark Completed" : `End in ${minsLeft}m`}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+            );
+          })() : null}
         </View>
       )}
 
@@ -528,6 +542,7 @@ export function SessionChatScreen() {
           studentName={session.learner_name}
           source="tutoring"
           sourceId={session.id}
+          subject={session.subject_or_skill}
         />
       )}
 

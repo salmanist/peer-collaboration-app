@@ -148,6 +148,7 @@ class PublicResourceRequest(models.Model):
         default=ResourceListing.ExchangeType.LEND,
     )
     description = models.TextField(max_length=1500)
+    image = models.ImageField(upload_to="resource_requests/", null=True, blank=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.OPEN)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -169,6 +170,7 @@ class PublicResourceOffer(models.Model):
         ACCEPTED = "accepted", "Accepted"
         DECLINED = "declined", "Declined"
         CANCELLED = "cancelled", "Cancelled"
+        COMPLETED = "completed", "Completed"
 
     public_request = models.ForeignKey(
         PublicResourceRequest,

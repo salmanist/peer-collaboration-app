@@ -234,7 +234,7 @@ export function DepartmentDropdown({
                 }
                 renderItem={({ item }) => {
                   const isSelected =
-                    selectedDepartment &&
+                    Boolean(selectedDepartment) &&
                     (selectedDepartment.toLowerCase() === item.name.toLowerCase() ||
                       selectedDepartment.toLowerCase() === item.short_name.toLowerCase());
 
@@ -258,7 +258,7 @@ export function DepartmentDropdown({
                           </Text>
                         </View>
                       </View>
-                      {isSelected && <MaterialCommunityIcons name="check" size={18} color={appColors.primary} />}
+                      {isSelected ? <MaterialCommunityIcons name="check" size={18} color={appColors.primary} /> : null}
                     </Pressable>
                   );
                 }}

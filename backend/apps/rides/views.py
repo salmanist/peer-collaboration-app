@@ -375,7 +375,8 @@ class RideJoinView(APIView):
         except IntegrityError:
             return Response({"detail": "You've already requested to join this ride."}, status=status.HTTP_400_BAD_REQUEST)
 
-        notify(ride.offerer, f"{requester.full_name} requested to join your ride to {ride.destination}.", target=join_request)
+        notify(ride.offerer, f"{requester.full_name} requested to join your ride to {ride.destination}.", target=join_request, title="New Ride Join Request")
+        notify(requester, f"You requested to join the ride to {ride.destination}. You will be notified when the driver responds.", target=join_request, title="Ride Request Sent")
         return Response(RideJoinRequestSerializer(join_request).data, status=status.HTTP_201_CREATED)
 
 

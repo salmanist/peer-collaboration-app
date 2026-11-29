@@ -100,6 +100,7 @@ class ResourceListingSerializer(serializers.ModelSerializer):
 class ResourceInterestRequestSerializer(serializers.ModelSerializer):
     resource_id = serializers.IntegerField(source="resource.id", read_only=True)
     resource_title = serializers.CharField(source="resource.title", read_only=True)
+    resource_owner_id = serializers.IntegerField(source="resource.owner_id", read_only=True)
     requester_id = serializers.IntegerField(source="requester.id", read_only=True)
     requester_name = serializers.CharField(source="requester.display_name", read_only=True)
 
@@ -110,6 +111,7 @@ class ResourceInterestRequestSerializer(serializers.ModelSerializer):
             "id",
             "resource_id",
             "resource_title",
+            "resource_owner_id",
             "requester_id",
             "requester_name",
             "message",
@@ -121,6 +123,7 @@ class ResourceInterestRequestSerializer(serializers.ModelSerializer):
             "id",
             "resource_id",
             "resource_title",
+            "resource_owner_id",
             "requester_id",
             "requester_name",
             "status",
@@ -156,6 +159,7 @@ class PublicResourceRequestSerializer(serializers.ModelSerializer):
             "course",
             "desired_exchange_type",
             "description",
+            "image",
             "status",
             "created_at",
             "updated_at",
@@ -182,6 +186,7 @@ class PublicResourceRequestStatusSerializer(serializers.ModelSerializer):
 class PublicResourceOfferSerializer(serializers.ModelSerializer):
     public_request_id = serializers.IntegerField(source="public_request.id", read_only=True)
     public_request_title = serializers.CharField(source="public_request.title", read_only=True)
+    public_request_requester_id = serializers.IntegerField(source="public_request.requester_id", read_only=True)
     offerer_id = serializers.IntegerField(source="offerer.id", read_only=True)
     offerer_name = serializers.CharField(source="offerer.display_name", read_only=True)
 
@@ -191,6 +196,7 @@ class PublicResourceOfferSerializer(serializers.ModelSerializer):
             "id",
             "public_request_id",
             "public_request_title",
+            "public_request_requester_id",
             "offerer_id",
             "offerer_name",
             "message",
@@ -202,6 +208,7 @@ class PublicResourceOfferSerializer(serializers.ModelSerializer):
             "id",
             "public_request_id",
             "public_request_title",
+            "public_request_requester_id",
             "offerer_id",
             "offerer_name",
             "status",

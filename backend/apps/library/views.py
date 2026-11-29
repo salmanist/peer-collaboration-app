@@ -51,6 +51,9 @@ class LibraryProjectListCreateView(generics.ListCreateAPIView):
         files = request.FILES.getlist("files")
         if not files:
             return Response({"files": ["At least one file is required."]}, status=status.HTTP_400_BAD_REQUEST)
+        too_big = [f.name for f in files if f.size > 25 * 1024 * 1024]
+        if too_big:
+            return Response({"files": [f"Each file must be 25MB or smaller: {', '.join(too_big)}."]}, status=status.HTTP_400_BAD_REQUEST)
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -209,9 +212,9 @@ class NoteListCreateView(generics.ListCreateAPIView):
         files = request.FILES.getlist("files")
         if not files:
             return Response({"files": ["At least one file is required."]}, status=status.HTTP_400_BAD_REQUEST)
-        too_big = [f.name for f in files if f.size > 10 * 1024 * 1024]
+        too_big = [f.name for f in files if f.size > 25 * 1024 * 1024]
         if too_big:
-            return Response({"files": [f"Each file must be 10MB or smaller: {', '.join(too_big)}."]}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"files": [f"Each file must be 25MB or smaller: {', '.join(too_big)}."]}, status=status.HTTP_400_BAD_REQUEST)
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)

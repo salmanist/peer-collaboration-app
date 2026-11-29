@@ -40,6 +40,9 @@ apiClient.interceptors.request.use((config) => {
   if (accessToken) {
     config.headers.Authorization = `Bearer ${accessToken}`;
   }
+  if (typeof FormData !== "undefined" && config.data instanceof FormData) {
+    config.timeout = 180000;
+  }
   // The administrator account may only use /admin, /auth and /notifications; the server refuses the rest with 403.
   // A student screen that is still mounted for a moment (before the route guard moves the admin away) must not send
   // those calls and flood the console with errors, so they are held back and never answered.

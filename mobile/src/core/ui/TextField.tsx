@@ -15,7 +15,7 @@ export function TextField({ label, error, containerStyle, style, onFocus, onBlur
 
   return (
     <View style={[styles.wrapper, containerStyle]}>
-      {label && <Text style={styles.label}>{label}</Text>}
+      {!!label && <Text style={styles.label}>{label}</Text>}
       <TextInput
         {...inputProps}
         placeholderTextColor={colors.textMuted}
@@ -34,7 +34,7 @@ export function TextField({ label, error, containerStyle, style, onFocus, onBlur
           onBlur?.(e);
         }}
       />
-      {error && <Text style={styles.errorText}>{error}</Text>}
+      {!!error && <Text style={styles.errorText}>{error}</Text>}
     </View>
   );
 }

@@ -7,7 +7,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import EmailVerification, PersonalProfile, StudentRoster, User
+from .models import AdminAccount, EmailVerification, PersonalProfile, StudentRoster, User
 from .serializers import (
     ForgotPasswordSerializer,
     ResendCodeSerializer,
@@ -107,7 +107,7 @@ class ResendCodeView(APIView):
         channel = serializer.validated_data["channel"]
 
         user = User.objects.filter(email=email).first()
-        if user is None or user.is_admin:
+        if user is None or user.is_admin or AdminAccount.objects.filter(email=email).exists():
             return Response({"detail": "No registered account found with this LGU email."}, status=status.HTTP_404_NOT_FOUND)
         if user.is_email_verified:
             return Response({"detail": "This account is already verified. You can log in."}, status=status.HTTP_400_BAD_REQUEST)
@@ -166,8 +166,9 @@ class ForgotPasswordView(APIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data["email"].strip().lower()
 
-        user = User.objects.filter(email=email).first()
-        if user is None or user.is_admin:  # the admin account is never reset by email and looks unregistered
+        admin_acc = AdminAccount.objects.filter(email__iexact=email, is_active=True).first()
+        user = None if admin_acc else User.objects.filter(email=email).first()
+        if admin_acc is None and user is None:
             return Response(
                 {"detail": "No registered account found with this LGU email."},
                 status=status.HTTP_404_NOT_FOUND,
@@ -179,8 +180,16 @@ class ForgotPasswordView(APIView):
             return too_many_attempts(f"Too many reset requests. Please wait {settings.RESET_WINDOW_MINUTES} minutes and try again.")
         cache.set(requests_key, sent_count + 1, RESET_WINDOW_SECONDS)
 
-        verification = EmailVerification.objects.create(user=user)
-        send_reset_email(user, verification)
+        if admin_acc is not None:
+            from types import SimpleNamespace
+            from .models import generate_otp
+            otp_code = generate_otp()
+            cache.set(f"admin-reset-otp:{email}", otp_code, settings.EMAIL_OTP_LIFETIME_MINUTES * 60)
+            verification = SimpleNamespace(code=otp_code)
+            send_reset_email(admin_acc, verification)
+        else:
+            verification = EmailVerification.objects.create(user=user)
+            send_reset_email(user, verification)
 
         body = {"detail": f"We sent a 6-digit reset code to {email}. Open your university inbox to find it."}
         return Response(code_echo(body, verification), status=status.HTTP_200_OK)
@@ -203,8 +212,32 @@ class ResetPasswordView(APIView):
         if wrong_count >= settings.RESET_MAX_WRONG_CODES:
             return too_many_attempts(f"Too many wrong codes. Please wait {settings.RESET_WINDOW_MINUTES} minutes, then request a new code.")
 
+        admin_acc = AdminAccount.objects.filter(email__iexact=email, is_active=True).first()
+        if admin_acc is not None:
+            stored_code = cache.get(f"admin-reset-otp:{email}")
+            if not stored_code or stored_code != code:
+                cache.set(wrong_key, wrong_count + 1, RESET_WINDOW_SECONDS)
+                return Response(
+                    {"detail": "Invalid or expired reset code. Please request a new code."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            cache.delete(wrong_key)
+            if not new_password:
+                return Response({"detail": "Code verified."}, status=status.HTTP_200_OK)
+            from django.utils import timezone as dj_tz
+            admin_acc.set_password(new_password)
+            admin_acc.session_version += 1
+            admin_acc.failed_logins, admin_acc.locked_until = 0, None
+            admin_acc.password_updated_at = dj_tz.now()
+            admin_acc.save(update_fields=["password", "session_version", "failed_logins", "locked_until", "password_updated_at", "updated_at"])
+            cache.delete(f"admin-reset-otp:{email}")
+            return Response(
+                {"detail": "Password has been successfully reset! You can now log in."},
+                status=status.HTTP_200_OK,
+            )
+
         user = User.objects.filter(email=email).first()
-        if user is None or user.is_admin:
+        if user is None:
             cache.set(wrong_key, wrong_count + 1, RESET_WINDOW_SECONDS)
             return Response(
                 {"detail": "Invalid email or reset code."},
@@ -241,6 +274,27 @@ class ResetPasswordView(APIView):
 class MeView(generics.RetrieveAPIView):
     serializer_class = UserSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    def retrieve(self, request, *args, **kwargs):
+        if isinstance(request.user, AdminAccount):
+            a = request.user
+            return Response({
+                "id": a.id,
+                "email": a.email,
+                "full_name": a.display_name,
+                "department": "",
+                "enrollment_year": "",
+                "roll_number": "",
+                "role": "admin",
+                "is_active": a.is_active,
+                "is_email_verified": True,
+                "bio": "",
+                "phone_number": "",
+                "skills": [],
+                "gender": "other",
+                "created_at": a.created_at.isoformat(),
+            })
+        return super().retrieve(request, *args, **kwargs)
 
     def get_object(self):
         return User.objects.select_related("personal_profile").get(pk=self.request.user.pk)

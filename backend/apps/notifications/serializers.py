@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from accounts.models import User as AccountsUser
 from .models import CampusNotification, UserNotificationState
 
 
@@ -20,6 +21,7 @@ class CampusNotificationSerializer(serializers.ModelSerializer):
             "action_url",
             "requires_ack",
             "image",
+            "is_highlight",
             "created_by",
             "created_by_name",
             "created_at",
@@ -47,7 +49,7 @@ class CampusNotificationSerializer(serializers.ModelSerializer):
             state = self.context["user_states"].get(obj.id)
             return state.is_popup_dismissed if state else False
         user = self.context.get("request").user if self.context.get("request") else None
-        if user and user.is_authenticated:
+        if isinstance(user, AccountsUser) and user.is_authenticated:
             state = obj.user_states.filter(user=user).first()
             return state.is_popup_dismissed if state else False
         return False
@@ -57,7 +59,7 @@ class CampusNotificationSerializer(serializers.ModelSerializer):
             state = self.context["user_states"].get(obj.id)
             return state.is_read if state else False
         user = self.context.get("request").user if self.context.get("request") else None
-        if user and user.is_authenticated:
+        if isinstance(user, AccountsUser) and user.is_authenticated:
             state = obj.user_states.filter(user=user).first()
             return state.is_read if state else False
         return False
@@ -73,4 +75,5 @@ class CreateCampusNotificationSerializer(serializers.ModelSerializer):
             "priority",
             "action_url",
             "image",
+            "is_highlight",
         ]

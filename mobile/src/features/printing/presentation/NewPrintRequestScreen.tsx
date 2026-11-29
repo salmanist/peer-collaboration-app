@@ -30,11 +30,14 @@ const PRINTABLE_TYPES = [
 
 export default function NewPrintRequestScreen() {
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ printerId?: string; printerName?: string }>();
+  const params = useLocalSearchParams<{ printerId?: string; printerName?: string; noteFileId?: string; noteFileName?: string }>();
   const [targetPrinter, setTargetPrinter] = useState(
     params.printerId ? { id: Number(params.printerId), name: params.printerName ?? "" } : null,
   );
   const [document, setDocument] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [attachedNoteFile, setAttachedNoteFile] = useState<{ id: number; name: string } | null>(
+    params.noteFileId ? { id: Number(params.noteFileId), name: params.noteFileName || "Course Note" } : null,
+  );
   const [pageRange, setPageRange] = useState("");
   const [copies, setCopies] = useState("1");
   const [isColor, setIsColor] = useState(false);
@@ -46,12 +49,20 @@ export default function NewPrintRequestScreen() {
 
   const pickDocument = async () => {
     const result = await DocumentPicker.getDocumentAsync({ type: PRINTABLE_TYPES });
-    if (!result.canceled) setDocument(result.assets[0]);
+    if (result.canceled) return;
+    const picked = result.assets[0];
+    if (picked.size != null && picked.size > 25 * 1024 * 1024) {
+      setError(`${picked.name} is larger than 25MB.`);
+      return;
+    }
+    setError(null);
+    setAttachedNoteFile(null);
+    setDocument(picked);
   };
 
   const handleSubmit = async () => {
     const copiesCount = Number(copies);
-    if (!document) {
+    if (!document && !attachedNoteFile) {
       setError("Please choose a document to print.");
       return;
     }
@@ -68,7 +79,9 @@ export default function NewPrintRequestScreen() {
         isColor,
         isDoubleSided,
         targetPrinterId: targetPrinter?.id,
-        document: { uri: document.uri, name: document.name, mimeType: document.mimeType, file: document.file },
+        ...(document
+          ? { document: { uri: document.uri, name: document.name, mimeType: document.mimeType, file: document.file } }
+          : { noteFileId: attachedNoteFile?.id }),
       });
       router.replace(`/(app)/printing/${created.id}`);
     } catch (err: any) {
@@ -109,16 +122,16 @@ export default function NewPrintRequestScreen() {
         {/* Document Upload Area */}
         <Text style={styles.fieldLabel}>Select Document to Print *</Text>
         <Pressable
-          style={[styles.uploadArea, document && { backgroundColor: appColors.surfaceMuted, borderColor: appColors.primary }]}
+          style={[styles.uploadArea, (document || attachedNoteFile) && { backgroundColor: appColors.surfaceMuted, borderColor: appColors.primary }]}
           onPress={pickDocument}
         >
-          {document ? (
+          {(document || attachedNoteFile) ? (
             <View style={{ width: "100%", alignItems: "center", gap: 6 }}>
               <View style={[styles.uploadIconCircle, { backgroundColor: appColors.successBg }]}>
                 <MaterialCommunityIcons name="file-document-check-outline" size={28} color={appColors.primary} />
               </View>
               <Text style={[styles.uploadTitle, { textAlign: "center", paddingHorizontal: 12 }]} numberOfLines={2}>
-                {document.name}
+                {document ? document.name : attachedNoteFile?.name}
               </Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 }}>
                 <Text style={{ fontSize: 12, color: appColors.primary, fontWeight: "700" }}>Tap to change file</Text>
@@ -127,6 +140,7 @@ export default function NewPrintRequestScreen() {
                   onPress={(e) => {
                     e.stopPropagation();
                     setDocument(null);
+                    setAttachedNoteFile(null);
                   }}
                 >
                   <MaterialCommunityIcons name="close-circle" size={18} color={appColors.danger} />

@@ -81,6 +81,7 @@ export interface ResourceInterestRequest {
   id: number;
   resource_id: number;
   resource_title: string;
+  resource_owner_id?: number;
   requester_id: number;
   requester_name: string;
   message: string;
@@ -127,6 +128,7 @@ export interface PublicResourceRequest {
   course: string;
   desired_exchange_type: ResourceExchangeType;
   description: string;
+  image?: string | null;
   status: PublicResourceRequestStatus;
   created_at: string;
   updated_at: string;
@@ -138,6 +140,7 @@ export interface CreatePublicResourceRequestPayload {
   course?: string;
   desired_exchange_type: ResourceExchangeType;
   description: string;
+  image?: { uri: string; name?: string; type?: string };
 }
 
 export interface PaginatedPublicResourceRequests {
@@ -147,12 +150,13 @@ export interface PaginatedPublicResourceRequests {
   results: PublicResourceRequest[];
 }
 
-export type PublicResourceOfferStatus = "pending" | "accepted" | "declined" | "cancelled";
+export type PublicResourceOfferStatus = "pending" | "accepted" | "declined" | "cancelled" | "completed";
 
 export interface PublicResourceOffer {
   id: number;
   public_request_id: number;
   public_request_title: string;
+  public_request_requester_id?: number;
   offerer_id: number;
   offerer_name: string;
   message: string;

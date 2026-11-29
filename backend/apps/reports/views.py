@@ -7,14 +7,14 @@ from rest_framework.views import APIView
 
 from common.notifications import notify_admins
 
-from .eligibility import can_report, served_student
+from .eligibility import can_report, report_eligibility_details, served_student
 from .models import ProfileReport, ProviderReview, ReportEvidence, StudentReview, student_rating
 from .ratings import RIDE_SOURCES
 
 User = get_user_model()
 
 MAX_FILES = 5
-MAX_BYTES = 10 * 1024 * 1024
+MAX_BYTES = 25 * 1024 * 1024
 EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png")
 
 
@@ -29,8 +29,10 @@ class ReportEligibilityView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        ok, reason = can_report(request.user, request.query_params.get("kind", ""), _target(request, request.query_params))
-        return Response({"can_report": ok, "reason": reason})
+        context_key = (request.query_params.get("context_key") or "").strip()[:64]
+        ok, reason, already_reported, _ = report_eligibility_details(request.user, request.query_params.get("kind", ""), _target(request, request.query_params), context_key=context_key)
+        return Response({"can_report": ok, "reason": reason, "already_reported": already_reported})
+
 
 
 class ReportCreateView(APIView):
@@ -40,7 +42,8 @@ class ReportCreateView(APIView):
     def post(self, request):
         kind = request.data.get("kind", "")
         target = _target(request, request.data)
-        ok, reason = can_report(request.user, kind, target)
+        context_key = (request.data.get("context_key") or "").strip()[:64]
+        ok, reason, _, canonical_context_key = report_eligibility_details(request.user, kind, target, context_key=context_key)
         if not ok:
             raise ValidationError({"detail": reason})
 
@@ -62,13 +65,14 @@ class ReportCreateView(APIView):
             if not f.name.lower().endswith(EXTENSIONS):
                 raise ValidationError({"documents": "Only PDF, JPG or PNG files are allowed."})
             if f.size > MAX_BYTES:
-                raise ValidationError({"documents": "Each file must be 10MB or smaller."})
+                raise ValidationError({"documents": "Each file must be 25MB or smaller."})
 
         try:
             with transaction.atomic():
                 report = ProfileReport.objects.create(
                     kind=kind, reporter=request.user, target_user=target, reason=report_reason, description=description,
                     source=served_student(request.user, target)[0][0] if kind == ProfileReport.Kind.STUDENT else "",
+                    context_key=canonical_context_key,
                 )
                 for f in files:
                     ReportEvidence.objects.create(report=report, file=f, title=f.name[:255])

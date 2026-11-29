@@ -2,7 +2,7 @@ import { Platform } from "react-native";
 
 import { apiClient } from "../../../core/network/apiClient";
 
-export type ReportKind = "tutor" | "printer" | "driver" | "student";
+export type ReportKind = "tutor" | "printer" | "driver" | "student" | "lost_and_found" | "marketplace";
 
 export type StudentReviewSource = "tutoring" | "printing" | "ride" | "scheduled_ride" | "peer_lift";
 
@@ -69,9 +69,9 @@ export interface ReportFile {
   file?: File; // web needs the real File
 }
 
-export async function fetchReportEligibility(kind: ReportKind, targetUserId: number) {
-  const { data } = await apiClient.get<{ can_report: boolean; reason: string }>("/reports/eligibility/", {
-    params: { kind, target_user_id: targetUserId },
+export async function fetchReportEligibility(kind: ReportKind, targetUserId: number, contextKey?: string) {
+  const { data } = await apiClient.get<{ can_report: boolean; reason: string; already_reported?: boolean }>("/reports/eligibility/", {
+    params: { kind, target_user_id: targetUserId, ...(contextKey ? { context_key: contextKey } : {}) },
   });
   return data;
 }
@@ -79,6 +79,7 @@ export async function fetchReportEligibility(kind: ReportKind, targetUserId: num
 export async function submitReport(payload: {
   kind: ReportKind;
   targetUserId: number;
+  contextKey?: string;
   reason: string;
   description: string;
   files: ReportFile[];
@@ -86,6 +87,7 @@ export async function submitReport(payload: {
   const form = new FormData();
   form.append("kind", payload.kind);
   form.append("target_user_id", String(payload.targetUserId));
+  if (payload.contextKey) form.append("context_key", payload.contextKey);
   form.append("reason", payload.reason);
   form.append("description", payload.description);
   for (const f of payload.files) {

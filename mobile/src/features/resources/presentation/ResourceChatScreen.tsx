@@ -21,6 +21,9 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 
 import { ImageSourceModal } from "../../../core/components/ImageSourceModal";
 import { useSessionStore } from "../../../core/auth/session";
+import { confirmAction } from "../../../core/ui/confirmAction";
+import { updateResourceInterestRequestStatus } from "../data/resourcesApi";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 import { ChatHistorySkeleton } from "../../../core/components/Skeleton";
 import { API_BASE_URL } from "../../../core/network/apiClient";
 import { fetchResourceChatMessages, sendResourceChatMessage } from "../data/resourcesApi";
@@ -53,6 +56,9 @@ export default function ResourceChatScreen() {
   const currentUser = useSessionStore((state) => state.user);
   const socketRef = useRef<WebSocket | null>(null);
   const [messages, setMessages] = useState<ResourceChatMessage[]>([]);
+  const [partnerId, setPartnerId] = useState<number | null>(null);
+  const [isCompleted, setIsCompleted] = useState(false);
+  const [isEnding, setIsEnding] = useState(false);
   const [draft, setDraft] = useState("");
   const [selectedImage, setSelectedImage] = useState<{ uri: string } | null>(null);
   const [isImagePickerOpen, setIsImagePickerOpen] = useState(false);
@@ -102,6 +108,8 @@ export default function ResourceChatScreen() {
         const response = await fetchResourceChatMessages(interestRequestId);
         if (!active) return;
         setMessages(response.results);
+        if ((response as any).partner_id) setPartnerId((response as any).partner_id);
+        if (typeof (response as any).is_completed === "boolean") setIsCompleted((response as any).is_completed);
       } catch {
         if (!active) return;
         setErrorMessage("Could not load previous messages.");
@@ -238,15 +246,49 @@ export default function ResourceChatScreen() {
           <Text style={styles.topNavTitle} numberOfLines={1}>
             {resourceTitle || "Resource Chat"}
           </Text>
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <MaterialCommunityIcons name="circle" size={8} color={appColors.onHeader} style={{ marginRight: 4 }} />
-            <Text style={styles.topNavSub}>
-              {isConnected ? "Connected Live" : "Offline Sync"}
-            </Text>
-          </View>
+
         </View>
-        <View style={{ width: 45 }} />
+        {partnerId ? (
+          <ReportProfileButton kind="marketplace" targetUserId={partnerId} contextKey={`resource_request:${requestId}`} label="Report" assumeEligible />
+        ) : (
+          <View style={{ width: 45 }} />
+        )}
       </View>
+
+      {!isCompleted ? (
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: appColors.surfaceMuted, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: appColors.border }}>
+          <Text style={{ fontSize: 12.5, color: appColors.textSecondary, flex: 1 }}>Finished the handover?</Text>
+          <Pressable
+            disabled={isEnding}
+            style={{ backgroundColor: appColors.primary, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, opacity: isEnding ? 0.6 : 1 }}
+            onPress={() =>
+              confirmAction(
+                "End & Complete Handover?",
+                "Confirm the handover is finished? Messaging will close, while chat history and the Report option stay available.",
+                async () => {
+                  setIsEnding(true);
+                  try {
+                    await updateResourceInterestRequestStatus(interestRequestId, "completed");
+                    setIsCompleted(true);
+                  } catch {
+                    setErrorMessage("Could not mark handover as completed.");
+                  } finally {
+                    setIsEnding(false);
+                  }
+                },
+                "Mark Completed",
+              )
+            }
+          >
+            <Text style={{ color: appColors.white, fontSize: 12, fontWeight: "700" }}>Mark Completed</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: appColors.surfaceMuted, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: appColors.border }}>
+          <MaterialCommunityIcons name="check-circle-outline" size={18} color={appColors.primary} />
+          <Text style={{ fontSize: 12.5, color: appColors.text, fontWeight: "600", flex: 1 }}>Handover completed - chat history preserved.</Text>
+        </View>
+      )}
 
       {errorMessage ? (
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, marginTop: 8 }}>
@@ -285,6 +327,7 @@ export default function ResourceChatScreen() {
       ) : null}
 
       {/* Composer */}
+      {!isCompleted ? (
       <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom + 8, 14) }]}>
         <Pressable style={styles.attachButton} onPress={() => setIsImagePickerOpen(true)}>
           <MaterialCommunityIcons name="camera-outline" size={20} color={appColors.primary} />
@@ -309,6 +352,8 @@ export default function ResourceChatScreen() {
           )}
         </Pressable>
       </View>
+
+      ) : null}
 
       {/* Full-screen Photo Viewer Modal */}
       <Modal visible={Boolean(viewerImageUrl)} transparent animationType="fade">

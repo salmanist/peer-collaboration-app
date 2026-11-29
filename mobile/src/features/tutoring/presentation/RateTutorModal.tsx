@@ -166,7 +166,7 @@ export function RateTutorModal({ visible, session, onClose, onSuccess }: Props) 
           </Pressable>
 
           {/* Report this tutor (3 admin-confirmed reports terminate the profile) */}
-          <ReportProfileButton kind="tutor" targetUserId={session.tutor_id} label="Report this tutor" showReason style={{ alignSelf: "center" }} />
+          <ReportProfileButton kind="tutor" targetUserId={session.tutor_id} label="Report this tutor" showReason assumeEligible style={{ alignSelf: "center" }} />
 
           {/* Cancel / Maybe Later Button */}
           <Pressable

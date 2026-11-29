@@ -222,6 +222,28 @@ class RideCreateView(APIView):
             fare=round(float(get_rate_per_km()) * distance_km),
             route=path,
         )
+        try:
+            notify(
+                request.user,
+                f"Your ride request from {ride.pickup_label} to {ride.drop_label} (PKR {ride.fare}) has been created. Nearby drivers have been notified.",
+                target=ride,
+                title="Ride Booked",
+            )
+            from apps.notifications.email_delivery import send_module_alert_emails
+            driver_emails = list(
+                RideProfile.objects.filter(role=RideProfile.Role.DRIVER, is_approved=True, is_suspended=False, is_online=True)
+                .exclude(user=request.user)
+                .values_list("user__email", flat=True)
+            )
+            if driver_emails:
+                send_module_alert_emails(
+                    title=f"New Ride Request to {ride.drop_label}",
+                    message=f"A student requested a ride from {ride.pickup_label} to {ride.drop_label} (Est. fare: PKR {ride.fare}). Open Ride Sharing to accept.",
+                    category="rides",
+                    recipient_emails=driver_emails,
+                )
+        except Exception:
+            pass
         return Response(OnDemandRideSerializer(_ride_queryset().get(pk=ride.pk)).data, status=status.HTTP_201_CREATED)
 
 

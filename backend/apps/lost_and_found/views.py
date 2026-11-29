@@ -56,7 +56,25 @@ class LostAndFoundItemListCreateView(generics.ListCreateAPIView):
         return context
 
     def perform_create(self, serializer):
-        serializer.save(poster=self.request.user)
+        item = serializer.save(poster=self.request.user)
+        try:
+            from accounts.models import User as AccountsUser
+            from apps.notifications.email_delivery import send_module_alert_emails
+            poster_name = getattr(self.request.user, "full_name", None) or self.request.user.email
+            kind_label = "Lost Item Posted" if item.post_type == LostAndFoundItem.PostType.LOST else "Found Item Posted"
+            emails = list(
+                AccountsUser.objects.filter(is_active=True, role="student")
+                .exclude(pk=self.request.user.pk)
+                .values_list("email", flat=True)
+            )
+            send_module_alert_emails(
+                title=f"{kind_label}: {item.title}",
+                message=f"{poster_name} posted a {item.post_type} item '{item.title}' at {item.location}. Open Lost & Found in Fello if you can help or claim it.",
+                category="lost_and_found",
+                recipient_emails=emails,
+            )
+        except Exception:
+            pass
 
 
 class LostAndFoundItemDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -131,9 +149,18 @@ class ItemClaimListCreateView(generics.ListCreateAPIView):
             claimer_name = getattr(self.request.user, "full_name", None) or self.request.user.email
             create_user_notification(
                 recipient=item.reported_by if hasattr(item, "reported_by") and item.reported_by else getattr(item, "poster", None),
-                title="New Claim Verification Submitted 🔍",
-                message=f"{claimer_name} submitted a claim verification for your item '{item.title}'.",
+                title="New Claim Verification Submitted",
+                message=f"{claimer_name} submitted a claim for your {item.post_type} item '{item.title}'.",
                 priority="high",
+                sender=self.request.user,
+                category="lost_and_found",
+                action_url="/(app)/lost-and-found/mine",
+            )
+            create_user_notification(
+                recipient=self.request.user,
+                title="Lost & Found Claim Submitted",
+                message=f"Your claim for '{item.title}' was sent to the poster. You will be notified once they respond.",
+                priority="normal",
                 sender=self.request.user,
                 category="lost_and_found",
                 action_url="/(app)/lost-and-found/mine",
@@ -174,6 +201,29 @@ class ItemClaimStatusUpdateView(generics.UpdateAPIView):
     def patch(self, request, *args, **kwargs):
         claim = self.get_object()
         new_status = request.data.get("status")
+        if new_status == "resolved":
+
+            if request.user.id not in {claim.claimant_id, claim.item.poster_id}:
+                raise PermissionDenied("Only participants can complete this handover.")
+            if claim.status != ItemClaim.Status.ACCEPTED:
+                raise ValidationError({"detail": "Only an accepted claim can be completed."})
+            claim.item.status = LostAndFoundItem.Status.RESOLVED
+            claim.item.save(update_fields=["status", "updated_at"])
+            try:
+                other = claim.claimant if request.user.id == claim.item.poster_id else claim.item.poster
+                actor_name = getattr(request.user, "full_name", None) or request.user.email
+                create_user_notification(
+                    recipient=other,
+                    title="Lost & Found Handover Completed",
+                    message=f"{actor_name} marked the handover for '{claim.item.title}' as completed.",
+                    priority="normal",
+                    sender=request.user,
+                    category="lost_and_found",
+                    action_url="/(app)/lost-and-found/mine",
+                )
+            except Exception:
+                pass
+            return Response(ItemClaimSerializer(claim).data)
 
         if new_status in [ItemClaim.Status.ACCEPTED, ItemClaim.Status.DECLINED]:
             if claim.item.poster_id != request.user.id:
@@ -245,8 +295,19 @@ class ItemClaimChatMessageListView(generics.ListCreateAPIView):
         claim = self.get_claim()
         return ItemClaimChatMessage.objects.select_related("sender").filter(claim=claim)
 
+    def list(self, request, *args, **kwargs):
+        claim = self.get_claim()
+        res = super().list(request, *args, **kwargs)
+        if isinstance(res.data, dict):
+            res.data["partner_id"] = claim.item.poster_id if request.user.id == claim.claimant_id else claim.claimant_id
+            res.data["item_id"] = claim.item_id
+            res.data["is_completed"] = claim.item.status == LostAndFoundItem.Status.RESOLVED
+        return res
+
     def perform_create(self, serializer):
         claim = self.get_claim()
+        if claim.item.status == LostAndFoundItem.Status.RESOLVED:
+            raise ValidationError({"detail": "This handover has been completed. Messaging is closed."})
         body = self.request.data.get("body", "")
         if isinstance(body, str):
             body = body.strip()

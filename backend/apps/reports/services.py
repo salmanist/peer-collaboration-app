@@ -15,8 +15,8 @@ from .eligibility import has_driver_profile
 from .models import ProfileReport
 
 MAX_STRIKES = 3
-KIND_LABEL = {"tutor": "peer tutor", "printer": "printer", "driver": "driver", "student": "student"}
-APPLY_URL = {"tutor": "/(app)/tutoring/setup", "printer": "/(app)/printing/printer", "driver": "/(app)/ondemand/drive", "student": "/(app)/home"}
+KIND_LABEL = {"tutor": "peer tutor", "printer": "printer", "driver": "driver", "student": "student", "lost_and_found": "lost & found user", "marketplace": "marketplace user"}
+APPLY_URL = {"tutor": "/(app)/tutoring/setup", "printer": "/(app)/printing/printer", "driver": "/(app)/ondemand/drive", "student": "/(app)/home", "lost_and_found": "/(app)/lost-and-found", "marketplace": "/(app)/resources"}
 
 
 def suspend_tutor(user, reason):
@@ -105,7 +105,8 @@ def decide_report(report, action, note, admin):
     if report.status != ProfileReport.Status.PENDING:
         raise ValueError("This report was already reviewed.")
     report.admin_note = note
-    report.reviewed_by = admin
+    from accounts.models import User as AccountsUser
+    report.reviewed_by = admin if isinstance(admin, AccountsUser) else None
     report.reviewed_at = timezone.now()
     label = KIND_LABEL[report.kind]
 
@@ -130,7 +131,11 @@ def decide_report(report, action, note, admin):
     count = strikes.count()
     reason = report.get_reason_display()
 
-    account_level = report.kind == ProfileReport.Kind.STUDENT or (
+    account_level = report.kind in (
+        ProfileReport.Kind.STUDENT,
+        ProfileReport.Kind.LOST_AND_FOUND,
+        ProfileReport.Kind.MARKETPLACE,
+    ) or (
         report.kind == ProfileReport.Kind.DRIVER and not has_driver_profile(target)
     )
     what = "account" if account_level else f"{label} profile"

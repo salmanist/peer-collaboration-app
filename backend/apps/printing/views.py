@@ -36,12 +36,31 @@ class PrintRequestListCreateView(generics.ListCreateAPIView):
 
     def perform_create(self, serializer):
         print_request = serializer.save(requester=self.request.user)
+        requester_name = self.request.user.full_name or self.request.user.email
         if print_request.target_printer:
             notify(
                 print_request.target_printer,
-                f"{self.request.user.full_name or self.request.user.email} sent you a print request.",
+                f"{requester_name} sent you a print request ({print_request.copies} copies).",
                 target=print_request,
+                title="New Print Request",
             )
+        else:
+            printers = PrinterProfile.objects.select_related("user").filter(
+                is_approved=True, is_suspended=False
+            ).exclude(user=self.request.user)
+            for p in printers:
+                notify(
+                    p.user,
+                    f"{requester_name} posted a new print request ({print_request.copies} copies, {'Color' if print_request.color else 'B&W'}).",
+                    target=print_request,
+                    title="New Print Request Available",
+                )
+        notify(
+            self.request.user,
+            f"Your print request ({print_request.copies} copies) has been submitted. Registered printers have been notified.",
+            target=print_request,
+            title="Print Request Submitted",
+        )
 
 
 class MyPrintRequestsView(generics.ListAPIView):

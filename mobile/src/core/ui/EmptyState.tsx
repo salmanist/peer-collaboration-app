@@ -18,7 +18,7 @@ export function EmptyState({ icon, title, subtitle }: EmptyStateProps) {
         <MaterialCommunityIcons name={icon} size={32} color={colors.textMuted} />
       </SoftBlock>
       <Text style={styles.title}>{title}</Text>
-      {subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
+      {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
     </View>
   );
 }

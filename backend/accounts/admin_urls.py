@@ -3,6 +3,7 @@ from .admin_module_views import AdminModuleView
 
 from .admin_views import (
     AdminAuditLogView,
+    AdminChangePasswordView,
     AdminCatalogView,
     AdminLostFoundView,
     AdminMarketplaceView,
@@ -24,4 +25,5 @@ urlpatterns = [
     path("audit-log/", AdminAuditLogView.as_view(), name="admin-audit-log"),
     path("users/", AdminUsersView.as_view(), name="admin-users"),
     path("catalog/", AdminCatalogView.as_view(), name="admin-catalog"),
+    path("change-password/", AdminChangePasswordView.as_view(), name="admin-change-password"),
 ]

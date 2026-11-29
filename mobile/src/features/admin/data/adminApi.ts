@@ -47,6 +47,7 @@ export interface AdminRequestItem {
   course: string;
   status: string;
   description: string;
+  image?: string | null;
   requester_id: number;
   requester_email: string;
   requester_name: string;
@@ -112,6 +113,9 @@ export interface AdminSessionItem {
   scheduled_at: string;
   duration_minutes: number;
   meeting_mode: string;
+  meeting_link?: string;
+  location_or_link?: string;
+  started_at?: string | null;
   status: string;
 }
 
@@ -143,6 +147,12 @@ export interface AdminUserItem {
   is_staff: boolean;
   is_admin?: boolean;
   is_email_verified: boolean;
+  enrollment_session?: string;
+  degree_type?: string;
+  valid_until_session?: string;
+  active_until_session?: string;
+  is_alumni?: boolean;
+  next_extension_session?: string;
   created_at: string;
 }
 
@@ -301,3 +311,12 @@ export async function deleteAdminCatalogItem(
 }
 
 
+
+
+export async function changeAdminPassword(currentPassword: string, newPassword: string): Promise<{ message: string; access: string; refresh: string }> {
+  const { data } = await apiClient.post<{ message: string; access: string; refresh: string }>("/admin/change-password/", {
+    current_password: currentPassword,
+    new_password: newPassword,
+  });
+  return data;
+}

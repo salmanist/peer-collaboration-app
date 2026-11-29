@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.audit import audit
+from accounts.models import User as AccountsUser
 
 from .models import CampusNotification, UserNotificationState
 from .realtime import push_state
@@ -17,11 +18,18 @@ def is_admin_user(user):
 
 def visible_notifications(user):
     """Active notifications this user may see: broadcasts plus the ones addressed to them."""
-    return CampusNotification.objects.filter(Q(target_user__isnull=True) | Q(target_user=user), is_active=True)
+    if not isinstance(user, AccountsUser):
+        return CampusNotification.objects.filter(target_user__isnull=True, is_active=True)
+    qs = CampusNotification.objects.filter(Q(target_user__isnull=True) | Q(target_user=user), is_active=True)
+    if not is_admin_user(user):
+        qs = qs.exclude(category="admin").exclude(action_url__startswith="/(app)/admin")
+    return qs
 
 
 def apply_state(user, ids, **fields):
     """Bulk upsert of per-user state rows (one query to find them, one to create, one to update)."""
+    if not isinstance(user, AccountsUser):
+        return
     ids = list(ids)
     existing = set(UserNotificationState.objects.filter(user=user, notification_id__in=ids).values_list("notification_id", flat=True))
     UserNotificationState.objects.bulk_create(
@@ -34,16 +42,35 @@ class StudentNotificationListView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        user_states = {
-            s.notification_id: s
-            for s in UserNotificationState.objects.filter(
-                user=request.user, notification__is_active=True
-            )
-        }
+        try:
+            from django.core.cache import cache
+            if cache.add("tutoring_reminders_tick", "1", timeout=60):
+                from apps.peer_tutoring.lifecycle import send_session_reminders
+                send_session_reminders()
+        except Exception:
+            pass
+        is_real_user = isinstance(request.user, AccountsUser)
+        user_states = (
+            {
+                s.notification_id: s
+                for s in UserNotificationState.objects.filter(
+                    user=request.user, notification__is_active=True
+                )
+            }
+            if is_real_user
+            else {}
+        )
 
-        notifications = CampusNotification.objects.select_related("created_by").filter(
-            Q(target_user__isnull=True) | Q(target_user=request.user),
-            is_active=True,
+        notifications = (
+            CampusNotification.objects.select_related("created_by").filter(
+                Q(target_user__isnull=True) | Q(target_user=request.user),
+                is_active=True,
+            )
+            if is_real_user
+            else CampusNotification.objects.select_related("created_by").filter(
+                target_user__isnull=True,
+                is_active=True,
+            )
         )
         cleared_ids = [nid for nid, st in user_states.items() if st.is_cleared]
         if cleared_ids:
@@ -191,11 +218,12 @@ class AdminNotificationListCreateView(APIView):
 
         # Broadcast history only: rows with a target_user are private per-student alerts
         # (rides, printing, marketplace...) and don't belong in the Admin Center.
-        notifications = CampusNotification.objects.select_related("created_by").filter(target_user__isnull=True)
-        user_states = {
-            s.notification_id: s
-            for s in UserNotificationState.objects.filter(user=request.user)
-        }
+        notifications = CampusNotification.objects.select_related("created_by").filter(target_user__isnull=True).exclude(category="admin")
+        user_states = (
+            {s.notification_id: s for s in UserNotificationState.objects.filter(user=request.user)}
+            if isinstance(request.user, AccountsUser)
+            else {}
+        )
         serializer = CampusNotificationSerializer(
             notifications, many=True, context={"request": request, "user_states": user_states}
         )
@@ -209,7 +237,7 @@ class AdminNotificationListCreateView(APIView):
 
         serializer = CreateCampusNotificationSerializer(data=request.data)
         if serializer.is_valid():
-            notification = serializer.save(created_by=request.user)
+            notification = serializer.save(created_by=request.user if isinstance(request.user, AccountsUser) else None)
             audit(request, "broadcast_created", target=notification)
             out_serializer = CampusNotificationSerializer(
                 notification, context={"request": request}
@@ -218,7 +246,37 @@ class AdminNotificationListCreateView(APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
+class CampusHighlightsListView(APIView):
+    """Returns active admin broadcasts marked as Campus Highlights for the Home carousel."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        highlights = (
+            CampusNotification.objects.select_related("created_by")
+            .filter(target_user__isnull=True, is_active=True, is_highlight=True)
+            .exclude(category="admin")
+            .order_by("-created_at")[:15]
+        )
+        serializer = CampusNotificationSerializer(highlights, many=True, context={"request": request})
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
 class AdminNotificationDetailView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, notification_id):
+        if not is_admin_user(request.user):
+            return Response({"detail": "Admin access required"}, status=status.HTTP_403_FORBIDDEN)
+        notification = CampusNotification.objects.filter(id=notification_id, target_user__isnull=True).first()
+        if not notification:
+            return Response({"detail": "Notification not found"}, status=status.HTTP_404_NOT_FOUND)
+        if "is_highlight" in request.data:
+            raw = request.data.get("is_highlight")
+            notification.is_highlight = raw in (True, "true", "True", "1", 1)
+            notification.save(update_fields=["is_highlight"])
+            audit(request, "broadcast_highlight_toggled", target=notification, detail={"is_highlight": notification.is_highlight})
+        return Response(CampusNotificationSerializer(notification, context={"request": request}).data, status=status.HTTP_200_OK)
     permission_classes = [permissions.IsAuthenticated]
 
     def delete(self, request, notification_id):

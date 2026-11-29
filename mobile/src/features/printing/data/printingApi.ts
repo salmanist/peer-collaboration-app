@@ -70,7 +70,8 @@ export interface NewPrintRequestPayload {
   isColor: boolean;
   isDoubleSided: boolean;
   targetPrinterId?: number;
-  document: { uri: string; name: string; mimeType?: string; file?: File };
+  document?: { uri: string; name: string; mimeType?: string; file?: File };
+  noteFileId?: number;
 }
 
 export async function listOpenPrintRequests() {
@@ -96,11 +97,15 @@ export async function submitPrintRequest(payload: NewPrintRequestPayload) {
   form.append("is_color", String(payload.isColor));
   form.append("is_double_sided", String(payload.isDoubleSided));
   if (payload.targetPrinterId) form.append("target_printer_id", String(payload.targetPrinterId));
-  const doc = payload.document;
-  if (Platform.OS === "web" && doc.file) {
-    form.append("document", doc.file, doc.name);
-  } else {
-    form.append("document", { uri: doc.uri, name: doc.name, type: doc.mimeType ?? "application/octet-stream" } as unknown as Blob);
+  if (payload.document) {
+    const doc = payload.document;
+    if (Platform.OS === "web" && doc.file) {
+      form.append("document", doc.file, doc.name);
+    } else {
+      form.append("document", { uri: doc.uri, name: doc.name, type: doc.mimeType ?? "application/octet-stream" } as unknown as Blob);
+    }
+  } else if (payload.noteFileId) {
+    form.append("note_file_id", String(payload.noteFileId));
   }
   const { data } = await apiClient.post<PrintRequest>("/printing/", form);
   return data;

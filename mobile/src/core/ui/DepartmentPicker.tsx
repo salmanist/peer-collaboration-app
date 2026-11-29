@@ -46,7 +46,7 @@ export function DepartmentPicker({
 
   return (
     <View style={containerStyle}>
-      {label && <Text style={styles.label}>{label}</Text>}
+      {!!label && <Text style={styles.label}>{label}</Text>}
       <Pressable style={styles.field} onPress={() => setIsOpen(true)}>
         <Text style={value ? styles.valueText : styles.placeholderText} numberOfLines={1}>
           {value ? value.name : placeholder}

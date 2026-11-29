@@ -7,6 +7,7 @@ import {
   adminCreateNotification,
   adminDeleteNotification,
   adminFetchNotifications,
+  adminToggleNotificationHighlight,
   CampusNotificationItem,
   clearAllNotifications,
   clearNotification,
@@ -80,13 +81,15 @@ interface CampusNotificationState {
   fetchAdminBroadcasts: () => Promise<void>;
   createBroadcast: (payload: CreateNotificationPayload) => Promise<void>;
   deleteBroadcast: (id: string) => Promise<void>;
+  toggleBroadcastHighlight: (id: string, isHighlight: boolean) => Promise<void>;
 }
 
 export const useCampusNotificationStore = create<CampusNotificationState>((set, get) => {
   /** Adds a toast if there is room, otherwise queues it. Each notification toasts at most once per session. */
   const enqueueToast = (item: CampusNotificationItem) => {
     const { toasts, toastQueue, dismissedPopupIds } = get();
-    if (dismissedPopupIds.includes(item.id) || toasts.some((t) => t.id === item.id) || toastQueue.some((t) => t.id === item.id)) return;
+    const isDup = (t: CampusNotificationItem) => t.id === item.id || (t.title === item.title && t.message === item.message);
+    if (dismissedPopupIds.includes(item.id) || toasts.some(isDup) || toastQueue.some(isDup)) return;
     if (toasts.length < MAX_VISIBLE_TOASTS) set({ toasts: [...toasts, item] });
     else set({ toastQueue: [...toastQueue, item] });
   };
@@ -217,12 +220,16 @@ export const useCampusNotificationStore = create<CampusNotificationState>((set, 
 
   acknowledge: async (notificationId: string) => {
     const before = get().notifications;
-    const next = before.filter((n) => n.id !== notificationId);
+    const target = before.find((n) => n.id === notificationId);
+    const matchingIds = target
+      ? before.filter((n) => n.id === notificationId || (n.requires_ack && n.title === target.title && n.message === target.message)).map((n) => n.id)
+      : [notificationId];
+    const next = before.filter((n) => !matchingIds.includes(n.id));
     set({ notifications: next, unseenCount: unreadOf(next) });
-    removeToast(notificationId);
-    rememberToasted([notificationId]);
+    matchingIds.forEach((id) => removeToast(id));
+    rememberToasted(matchingIds);
     try {
-      await acknowledgeNotification(notificationId);
+      await Promise.all(matchingIds.map((id) => acknowledgeNotification(id)));
     } catch {
       set({ notifications: before, unseenCount: unreadOf(before) });
       void get().fetchNotifications();
@@ -254,6 +261,13 @@ export const useCampusNotificationStore = create<CampusNotificationState>((set, 
       adminBroadcasts: state.adminBroadcasts.filter((item) => item.id !== id),
     }));
     void get().fetchNotifications();
+  },
+
+  toggleBroadcastHighlight: async (id: string, isHighlight: boolean) => {
+    const updated = await adminToggleNotificationHighlight(id, isHighlight);
+    set((state) => ({
+      adminBroadcasts: state.adminBroadcasts.map((item) => (item.id === id ? { ...item, is_highlight: updated.is_highlight } : item)),
+    }));
   },
   };
 });

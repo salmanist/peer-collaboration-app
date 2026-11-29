@@ -19,16 +19,20 @@ import { ResourceCardSkeleton, SkeletonList } from "../../../core/components/Ske
 
 import { useSessionStore } from "../../../core/auth/session";
 import {
+  fetchIncomingPublicResourceOffers,
   fetchIncomingResourceInterestRequests,
+  fetchMyPublicResourceOffers,
   fetchMyResourceInterestRequests,
+  updatePublicResourceOfferStatus,
   updateResourceInterestRequestStatus,
 } from "../data/resourcesApi";
 import { useResourceNotificationStore } from "../resourceNotifications";
-import type { ResourceInterestRequest, ResourceInterestRequestStatus } from "../resources";
+import type { PublicResourceOffer, PublicResourceOfferStatus, ResourceInterestRequest, ResourceInterestRequestStatus } from "../resources";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
 import { confirmAction } from "../../../core/ui/confirmAction";
+import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 
-function labelStatus(status: ResourceInterestRequestStatus) {
+function labelStatus(status: string) {
   return status[0].toUpperCase() + status.slice(1);
 }
 
@@ -36,6 +40,8 @@ export default function ResourceRequestsScreen() {
   const insets = useSafeAreaInsets();
   const [incomingRequests, setIncomingRequests] = useState<ResourceInterestRequest[]>([]);
   const [sentRequests, setSentRequests] = useState<ResourceInterestRequest[]>([]);
+  const [incomingOffers, setIncomingOffers] = useState<PublicResourceOffer[]>([]);
+  const [sentOffers, setSentOffers] = useState<PublicResourceOffer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -52,9 +58,11 @@ export default function ResourceRequestsScreen() {
       setIsLoading(true);
     }
     try {
-      const [incomingRes, sentRes] = await Promise.allSettled([
+      const [incomingRes, sentRes, inOffersRes, myOffersRes] = await Promise.allSettled([
         fetchIncomingResourceInterestRequests(),
         fetchMyResourceInterestRequests(),
+        fetchIncomingPublicResourceOffers(),
+        fetchMyPublicResourceOffers(),
       ]);
       if (incomingRes.status === "fulfilled") {
         const incoming = incomingRes.value;
@@ -65,6 +73,14 @@ export default function ResourceRequestsScreen() {
         const sent = sentRes.value;
         const sentList = Array.isArray(sent) ? sent : (sent?.results || []);
         setSentRequests(sentList);
+      }
+      if (inOffersRes.status === "fulfilled") {
+        const val = inOffersRes.value;
+        setIncomingOffers(Array.isArray(val) ? val : (val?.results || []));
+      }
+      if (myOffersRes.status === "fulfilled") {
+        const val = myOffersRes.value;
+        setSentOffers(Array.isArray(val) ? val : (val?.results || []));
       }
       if (incomingRes.status === "rejected" && sentRes.status === "rejected") {
         setErrorMessage("Could not load requests. Tap to retry.");
@@ -88,6 +104,15 @@ export default function ResourceRequestsScreen() {
       await loadRequests(true);
     } catch {
       setErrorMessage("Could not update this request.");
+    }
+  };
+
+  const updateOffer = async (offerId: number, status: PublicResourceOfferStatus) => {
+    try {
+      await updatePublicResourceOfferStatus(offerId, status);
+      await loadRequests(true);
+    } catch {
+      setErrorMessage("Could not update this offer.");
     }
   };
 
@@ -130,8 +155,20 @@ export default function ResourceRequestsScreen() {
             />
           }
         >
+          {/* Section 0: Incoming Offers on Your Posted Requests */}
+          <Text style={styles.sectionHeader}>Incoming Offers on Your Requests</Text>
+          {incomingOffers.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyCardText}>No peers have sent offers for your requested items yet.</Text>
+            </View>
+          ) : (
+            incomingOffers.map((offer) => (
+              <PublicOfferCard key={offer.id} offer={offer} kind="incoming" onUpdate={updateOffer} />
+            ))
+          )}
+
           {/* Section 1: Incoming */}
-          <Text style={styles.sectionHeader}>Incoming Interest on Your Items</Text>
+          <Text style={[styles.sectionHeader, { marginTop: 24 }]}>Incoming Interest on Your Items</Text>
           {incomingRequests.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyCardText}>No students have requested your items yet.</Text>
@@ -161,6 +198,18 @@ export default function ResourceRequestsScreen() {
                 kind="sent"
                 onUpdate={updateRequest}
               />
+            ))
+          )}
+
+          {/* Section 3: Offers You Sent on Peers' Requests */}
+          <Text style={[styles.sectionHeader, { marginTop: 24 }]}>Offers You Sent on Requests</Text>
+          {sentOffers.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyCardText}>You haven't offered items on any peer requests yet.</Text>
+            </View>
+          ) : (
+            sentOffers.map((offer) => (
+              <PublicOfferCard key={offer.id} offer={offer} kind="sent" onUpdate={updateOffer} />
             ))
           )}
         </ScrollView>
@@ -248,21 +297,7 @@ function RequestCard({
         </View>
       ) : null}
 
-      {kind === "incoming" && isAccepted ? (
-        <View style={styles.actionRow}>
-          <Pressable
-            style={styles.completeBtn}
-            onPress={() => void onUpdate(interestRequest.id, "completed")}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
-              <MaterialCommunityIcons name="check-circle-outline" size={14} color={appColors.white} style={{ marginRight: 4 }} />
-              <Text style={styles.completeBtnText}>Mark Exchange Completed</Text>
-            </View>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {kind === "sent" && (isPending || isAccepted) ? (
+      {kind === "sent" && isPending ? (
         <View style={styles.actionRow}>
           <Pressable
             style={styles.cancelBtn}
@@ -276,25 +311,236 @@ function RequestCard({
         </View>
       ) : null}
 
-      {isAccepted ? (
-        <Pressable
-          style={styles.chatBtn}
-          onPress={() =>
-            router.push({
-              pathname: "/resources/chat/[requestId]",
-              params: {
-                requestId: String(interestRequest.id),
-                resourceTitle: interestRequest.resource_title,
-              },
-            })
-          }
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
-            <MaterialCommunityIcons name="chat-outline" size={15} color={appColors.primary} style={{ marginRight: 5 }} />
-            <Text style={styles.chatBtnText}>Open Chat with Student</Text>
-          </View>
-        </Pressable>
+      {isCompleted ? (
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+          <Pressable
+            style={[styles.chatBtn, { flex: 1, marginTop: 0 }]}
+            onPress={() =>
+              router.push({
+                pathname: "/resources/chat/[requestId]",
+                params: {
+                  requestId: String(interestRequest.id),
+                  resourceTitle: interestRequest.resource_title,
+                },
+              })
+            }
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
+              <MaterialCommunityIcons name="chat-outline" size={15} color={appColors.primary} style={{ marginRight: 5 }} />
+              <Text style={styles.chatBtnText}>Chat History</Text>
+            </View>
+          </Pressable>
+          <ReportProfileButton
+            kind="marketplace"
+            targetUserId={kind === "incoming" ? interestRequest.requester_id : interestRequest.resource_owner_id}
+            contextKey={`resource_request:${interestRequest.id}`}
+            label="Report"
+            assumeEligible
+            showReportedBadge
+            style={{ flex: 1, borderWidth: 1, borderColor: appColors.red300, backgroundColor: appColors.red50, borderRadius: 10, justifyContent: "center", alignItems: "center", paddingVertical: 10 }}
+          />
+        </View>
+      ) : isAccepted ? (
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+          <Pressable
+            style={[styles.chatBtn, { flex: 1, marginTop: 0 }]}
+            onPress={() =>
+              router.push({
+                pathname: "/resources/chat/[requestId]",
+                params: {
+                  requestId: String(interestRequest.id),
+                  resourceTitle: interestRequest.resource_title,
+                },
+              })
+            }
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
+              <MaterialCommunityIcons name="chat-outline" size={15} color={appColors.gold} style={{ marginRight: 5 }} />
+              <Text style={styles.chatBtnText}>Open Live Chat</Text>
+            </View>
+          </Pressable>
+          <Pressable
+            style={[styles.completeBtn, { flex: 1, justifyContent: "center" }]}
+            onPress={() =>
+              confirmAction(
+                "Mark Completed?",
+                "Confirm the handover is finished? Messaging will close, chat history and Report will stay available.",
+                () => onUpdate(interestRequest.id, "completed"),
+                "Mark Completed",
+              )
+            }
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
+              <MaterialCommunityIcons name="check-circle-outline" size={15} color={appColors.white} style={{ marginRight: 5 }} />
+              <Text style={styles.completeBtnText}>Mark Completed</Text>
+            </View>
+          </Pressable>
+        </View>
       ) : null}
+    </View>
+  );
+}
+
+
+
+function PublicOfferCard({
+  offer,
+  kind,
+  onUpdate,
+}: {
+  offer: PublicResourceOffer;
+  kind: "incoming" | "sent";
+  onUpdate: (offerId: number, status: PublicResourceOfferStatus) => Promise<void>;
+}) {
+  const isPending = offer.status === "pending";
+  const isAccepted = offer.status === "accepted";
+  const isCompleted = offer.status === "completed";
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.cardHeaderRow}>
+        <Text style={styles.cardTitle} numberOfLines={2}>
+          {offer.public_request_title}
+        </Text>
+        <View
+          style={[
+            styles.statusBadge,
+            isAccepted || isCompleted ? styles.statusAccepted : isPending ? styles.statusPending : styles.statusDeclined,
+          ]}
+        >
+          <Text
+            style={[
+              styles.statusBadgeText,
+              isAccepted || isCompleted ? styles.statusAcceptedText : isPending ? styles.statusPendingText : styles.statusDeclinedText,
+            ]}
+          >
+            {labelStatus(offer.status)}
+          </Text>
+        </View>
+      </View>
+
+      {kind === "incoming" ? (
+        <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}>
+          <MaterialCommunityIcons name="account-outline" size={13} color={appColors.textSecondary} style={{ marginRight: 4 }} />
+          <Text style={styles.fromText}>Offer from: {offer.offerer_name}</Text>
+        </View>
+      ) : null}
+
+      {offer.message ? (
+        <View style={styles.messageBox}>
+          <Text style={styles.messageText}>"{offer.message}"</Text>
+        </View>
+      ) : null}
+
+      <View style={styles.actionRow}>
+        {kind === "incoming" && isPending ? (
+          <>
+            <Pressable
+              style={styles.acceptBtn}
+              onPress={() =>
+                confirmAction(
+                  "Accept Offer?",
+                  "Accept this peer's offer and open a live chat to coordinate?",
+                  () => onUpdate(offer.id, "accepted"),
+                  "Accept",
+                )
+              }
+            >
+              <Text style={styles.acceptBtnText}>Accept & Chat</Text>
+            </Pressable>
+            <Pressable
+              style={styles.declineBtn}
+              onPress={() =>
+                confirmAction(
+                  "Decline Offer?",
+                  "Are you sure you want to decline this offer?",
+                  () => onUpdate(offer.id, "declined"),
+                  "Decline",
+                  true,
+                )
+              }
+            >
+              <Text style={styles.declineBtnText}>Decline</Text>
+            </Pressable>
+          </>
+        ) : null}
+
+        {kind === "sent" && isPending ? (
+          <Pressable
+            style={styles.declineBtn}
+            onPress={() =>
+              confirmAction(
+                "Cancel Offer?",
+                "Are you sure you want to withdraw this offer?",
+                () => onUpdate(offer.id, "cancelled"),
+                "Cancel Offer",
+                true,
+              )
+            }
+          >
+            <Text style={styles.declineBtnText}>Cancel Offer</Text>
+          </Pressable>
+        ) : null}
+
+        {offer.status === "completed" ? (
+          <View style={{ flex: 1, flexDirection: "row", gap: 8 }}>
+            <Pressable
+              style={[styles.chatBtn, { flex: 1 }]}
+              onPress={() =>
+                router.push({
+                  pathname: "/(app)/resources/wanted/chat/[offerId]" as any,
+                  params: { offerId: String(offer.id), title: offer.public_request_title },
+                })
+              }
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center" }}>
+                <MaterialCommunityIcons name="chat-outline" size={15} color={appColors.gold} style={{ marginRight: 5 }} />
+                <Text style={styles.chatBtnText}>Chat History</Text>
+              </View>
+            </Pressable>
+            <ReportProfileButton
+              kind="marketplace"
+              targetUserId={kind === "incoming" ? offer.offerer_id : offer.public_request_requester_id}
+              contextKey={`public_offer:${offer.id}`}
+              label="Report"
+              assumeEligible
+              showReportedBadge
+              style={{ flex: 1, borderWidth: 1, borderColor: appColors.red300, backgroundColor: appColors.red50, borderRadius: 10, justifyContent: "center", alignItems: "center", paddingVertical: 10 }}
+            />
+          </View>
+        ) : isAccepted ? (
+          <Pressable
+            style={[styles.chatBtn, { flex: 1, marginTop: 0 }]}
+            onPress={() =>
+              router.push({
+                pathname: "/(app)/resources/wanted/chat/[offerId]" as any,
+                params: { offerId: String(offer.id), title: offer.public_request_title },
+              })
+            }
+          >
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <MaterialCommunityIcons name="chat-outline" size={15} color={appColors.gold} style={{ marginRight: 5 }} />
+              <Text style={styles.chatBtnText}>Open Live Chat</Text>
+            </View>
+          </Pressable>
+        ) : null}
+
+        {isAccepted ? (
+          <Pressable
+            style={styles.acceptBtn}
+            onPress={() =>
+              confirmAction(
+                "Mark Completed?",
+                "Confirm the handover is finished? Messaging will close, chat history and Report will stay available.",
+                () => onUpdate(offer.id, "completed"),
+                "Complete",
+              )
+            }
+          >
+            <Text style={styles.acceptBtnText}>Mark Completed</Text>
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -509,11 +755,15 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
   },
+  messageBox: { backgroundColor: appColors.surfaceMuted, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginTop: 6 },
   errorBox: {
     margin: 16,
     padding: 12,
     backgroundColor: appColors.dangerBg,
     borderRadius: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
   },
   errorText: {
     color: appColors.red700,

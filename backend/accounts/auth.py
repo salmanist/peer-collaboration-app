@@ -18,7 +18,8 @@ from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from .audit import audit, client_ip
-from .models import User
+from .alumni import ALUMNI_LOGIN_ERROR, get_student_graduation_info
+from .models import AdminAccount, User
 
 # The admin account may only reach these API areas; everything else is student functionality.
 ADMIN_ALLOWED_PREFIXES = ("/api/admin/", "/api/auth/", "/api/notifications/")
@@ -28,9 +29,16 @@ WINDOW = settings.LOGIN_LOCKOUT_MINUTES * 60
 
 class RoleAwareJWTAuthentication(JWTAuthentication):
     def get_user(self, validated_token):
+        if validated_token.get("role") == "admin" and validated_token.get("admin_id") is not None:
+            admin_acc = AdminAccount.objects.filter(pk=validated_token["admin_id"], is_active=True).first()
+            if admin_acc is None or int(validated_token.get("sv", 0)) != admin_acc.session_version:
+                raise AuthenticationFailed("Session expired. Please sign in again.", code="session_revoked")
+            return admin_acc
         user = super().get_user(validated_token)
         if int(validated_token.get("sv", 0)) != user.session_version:
             raise AuthenticationFailed("Session expired. Please sign in again.", code="session_revoked")
+        if user.role == User.Role.STUDENT and get_student_graduation_info(user)["is_alumni"]:
+            raise AuthenticationFailed(ALUMNI_LOGIN_ERROR, code="alumni_expired")
         return user
 
     def authenticate(self, request):
@@ -47,9 +55,27 @@ def _stamp(token, user):
     """Claims are informational for the client; the server always re-reads the role from the DB."""
     token["role"] = user.role
     token["sv"] = user.session_version
-    if user.is_admin:
+    if isinstance(user, AdminAccount):
+        token["admin_id"] = user.id
+        token.set_exp(lifetime=settings.ADMIN_REFRESH_TOKEN_LIFETIME)
+    elif user.is_admin:
         token.set_exp(lifetime=settings.ADMIN_REFRESH_TOKEN_LIFETIME)
     return token
+
+
+def issue_admin_tokens(admin_acc: AdminAccount):
+    """Issue a signed JWT refresh + access token pair for a standalone AdminAccount."""
+    refresh = RefreshToken()
+    refresh["admin_id"] = admin_acc.id
+    refresh["role"] = "admin"
+    refresh["sv"] = admin_acc.session_version
+    refresh.set_exp(lifetime=settings.ADMIN_REFRESH_TOKEN_LIFETIME)
+    access = refresh.access_token
+    access["admin_id"] = admin_acc.id
+    access["role"] = "admin"
+    access["sv"] = admin_acc.session_version
+    access.set_exp(lifetime=settings.ADMIN_ACCESS_TOKEN_LIFETIME)
+    return refresh, access
 
 
 def _notify_admin_lockout(user, request):
@@ -80,6 +106,33 @@ class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
         attrs["email"] = email
         ip = client_ip(request) or "?"
         ip_key, email_key = f"login-ip:{ip}", f"login-email:{email}"
+        # 1. Check standalone AdminAccount table first.
+        admin_acc = AdminAccount.objects.filter(email__iexact=email).first()
+        if admin_acc is not None:
+            admin_locked = admin_acc.locked_until and admin_acc.locked_until > timezone.now()
+            if admin_locked or cache.get(email_key, 0) >= settings.LOGIN_MAX_FAILURES or cache.get(ip_key, 0) >= settings.LOGIN_MAX_PER_IP:
+                audit(request, "admin_login_blocked", actor=admin_acc)
+                raise Throttled429()
+            if not admin_acc.is_active or not admin_acc.check_password(attrs.get("password", "")):
+                cache.set(ip_key, cache.get(ip_key, 0) + 1, WINDOW)
+                cache.set(email_key, cache.get(email_key, 0) + 1, WINDOW)
+                admin_acc.failed_logins += 1
+                if admin_acc.failed_logins >= settings.LOGIN_MAX_FAILURES:
+                    admin_acc.failed_logins = 0
+                    admin_acc.locked_until = timezone.now() + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
+                    audit(request, "admin_login_locked", actor=admin_acc)
+                admin_acc.save(update_fields=["failed_logins", "locked_until", "updated_at"])
+                audit(request, "admin_login_failed", actor=admin_acc)
+                raise AuthenticationFailed(GENERIC_LOGIN_ERROR)
+            cache.delete(email_key)
+            if admin_acc.failed_logins or admin_acc.locked_until:
+                admin_acc.failed_logins, admin_acc.locked_until = 0, None
+                admin_acc.save(update_fields=["failed_logins", "locked_until", "updated_at"])
+            self.user = admin_acc
+            refresh, access = issue_admin_tokens(admin_acc)
+            audit(request, "admin_login_succeeded", actor=admin_acc)
+            return {"refresh": str(refresh), "access": str(access)}
+
         user = User.objects.filter(email__iexact=email).first()
 
         locked = user is not None and user.locked_until and user.locked_until > timezone.now()
@@ -88,11 +141,26 @@ class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
                 audit(request, "admin_login_blocked", actor=user)
             raise Throttled429()
 
-        # Disabled by reports: say so, but only to whoever knows the password (no email enumeration).
-        if user is not None and user.disabled_reason and not user.is_active and user.check_password(attrs.get("password", "")):
-            raise AuthenticationFailed(
-                "Your account has been disabled after confirmed reports. Please contact an administrator.", code="account_disabled"
-            )
+        # Disabled/deactivated account: say so, but only to whoever knows the password (no email enumeration).
+        if user is not None and not user.is_active and user.check_password(attrs.get("password", "")):
+            if user.disabled_reason:
+                raise AuthenticationFailed(
+                    "Your account has been disabled after confirmed reports. Please contact an administrator.", code="account_disabled"
+                )
+            if user.is_email_verified:
+                raise AuthenticationFailed(
+                    "Your account has been deactivated by an administrator. Please contact Student Affairs for assistance.", code="account_deactivated"
+                )
+
+        # Alumni check: graduated students cannot log in unless an admin extended their active_until_session.
+        if (
+            user is not None
+            and user.role == User.Role.STUDENT
+            and user.is_active
+            and get_student_graduation_info(user)["is_alumni"]
+            and user.check_password(attrs.get("password", ""))
+        ):
+            raise AuthenticationFailed(ALUMNI_LOGIN_ERROR, code="alumni_expired")
 
         try:
             data = super().validate(attrs)
@@ -142,9 +210,18 @@ class RoleTokenRefreshSerializer(TokenRefreshSerializer):
             old = RefreshToken(attrs["refresh"])
         except TokenError as exc:
             raise InvalidToken(exc.args[0])
+        if old.get("role") == "admin" and old.get("admin_id") is not None:
+            admin_acc = AdminAccount.objects.filter(pk=old.get("admin_id"), is_active=True).first()
+            if admin_acc is None or int(old.get("sv", 0)) != admin_acc.session_version:
+                raise InvalidToken("Session expired")
+            new_refresh, access = issue_admin_tokens(admin_acc)
+            new_refresh["exp"] = old["exp"]
+            return {"refresh": str(new_refresh), "access": str(access)}
         user = User.objects.filter(pk=old.get("user_id")).first()
         if user is None or not user.is_active or int(old.get("sv", 0)) != user.session_version:
             raise InvalidToken("Session expired")
+        if user.role == User.Role.STUDENT and get_student_graduation_info(user)["is_alumni"]:
+            raise InvalidToken(ALUMNI_LOGIN_ERROR)
         data = super().validate(attrs)
         if user.is_admin:
             # Rotation must not extend an admin session beyond its original 8-hour window.

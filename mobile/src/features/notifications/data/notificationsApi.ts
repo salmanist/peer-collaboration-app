@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { apiClient } from "../../../core/network/apiClient";
 
 export interface CampusNotificationItem {
@@ -17,7 +18,9 @@ export interface CampusNotificationItem {
   // Critical notices stay until the user acknowledges them (no dismiss, not removed by Clear all).
   requires_ack?: boolean;
   // True for campus-wide broadcasts from the admins (not a private alert for this student).
+  // True for campus-wide broadcasts from the admins (not a private alert for this student).
   is_broadcast?: boolean;
+  is_highlight?: boolean;
 }
 
 export interface NotificationListResponse {
@@ -34,6 +37,7 @@ export interface CreateNotificationPayload {
   priority?: "normal" | "high" | "urgent";
   action_url?: string;
   image?: { uri: string; name?: string; type?: string } | null;
+  is_highlight?: boolean;
 }
 
 export async function fetchCampusNotifications(): Promise<NotificationListResponse> {
@@ -80,20 +84,26 @@ export async function adminCreateNotification(
     if (payload.category) formData.append("category", payload.category);
     if (payload.priority) formData.append("priority", payload.priority);
     if (payload.action_url) formData.append("action_url", payload.action_url);
+    if (payload.is_highlight !== undefined) formData.append("is_highlight", payload.is_highlight ? "true" : "false");
 
     const fileUri = payload.image.uri;
     const filename = payload.image.name || fileUri.split("/").pop() || "announcement.jpg";
     const mimeType = payload.image.type || "image/jpeg";
 
-    formData.append("image", {
-      uri: fileUri,
-      name: filename,
-      type: mimeType,
-    } as any);
+    if (Platform.OS === "web") {
+      const resp = await fetch(fileUri);
+      const blob = await resp.blob();
+      const safeName = filename.includes(".") ? filename : `${filename}.png`;
+      formData.append("image", blob, safeName);
+    } else {
+      formData.append("image", {
+        uri: fileUri,
+        name: filename,
+        type: mimeType,
+      } as any);
+    }
 
-    const res = await apiClient.post<CampusNotificationItem>("/notifications/admin/", formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-    });
+    const res = await apiClient.post<CampusNotificationItem>("/notifications/admin/", formData);
     return res.data;
   }
 
@@ -103,4 +113,20 @@ export async function adminCreateNotification(
 
 export async function adminDeleteNotification(notificationId: string): Promise<void> {
   await apiClient.delete(`/notifications/admin/${notificationId}/`);
+}
+
+
+export async function adminToggleNotificationHighlight(
+  notificationId: string,
+  isHighlight: boolean,
+): Promise<CampusNotificationItem> {
+  const res = await apiClient.patch<CampusNotificationItem>(`/notifications/admin/${notificationId}/`, {
+    is_highlight: isHighlight,
+  });
+  return res.data;
+}
+
+export async function fetchCampusHighlights(): Promise<CampusNotificationItem[]> {
+  const res = await apiClient.get<CampusNotificationItem[]>("/notifications/highlights/");
+  return res.data;
 }

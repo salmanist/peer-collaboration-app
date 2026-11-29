@@ -353,10 +353,14 @@ export default function ResourceFeedScreen() {
       return (
         <Pressable style={styles.card} onPress={() => router.push(`/resources/wanted/${request.id}` as any)}>
           <View style={styles.cardHeader}>
-            {/* Category Placeholder Icon */}
-            <View style={styles.cardThumbPlaceholder}>
-              <MaterialCommunityIcons name={getCategoryIconName(request.category)} size={28} color={appColors.textSecondary} />
-            </View>
+            {/* Uploaded Photo or Category Placeholder Icon */}
+            {request.image ? (
+              <Image source={{ uri: request.image }} style={styles.cardThumb} />
+            ) : (
+              <View style={styles.cardThumbPlaceholder}>
+                <MaterialCommunityIcons name={getCategoryIconName(request.category)} size={28} color={appColors.textSecondary} />
+              </View>
+            )}
 
             {/* Right Content */}
             <View style={styles.cardInfo}>

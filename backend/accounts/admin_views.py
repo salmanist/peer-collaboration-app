@@ -1,4 +1,5 @@
-from django.db.models import Avg, Count
+from django.conf import settings
+from django.db.models import Avg, Count, Q
 from django.utils import timezone
 from rest_framework import permissions, status
 from rest_framework.response import Response
@@ -54,9 +55,9 @@ class AdminPendingSummaryView(APIView):
         library_projects = LibraryProject.objects.filter(status=LibraryProject.Status.PENDING).count()
         library_notes = Note.objects.filter(status=LibraryProject.Status.PENDING).count()
         library = library_projects + library_notes
-        printing_printers = PrinterProfile.objects.filter(is_approved=False).count()
+        printing_printers = PrinterProfile.objects.filter(is_approved=False, is_suspended=False).count()
         printing = printing_printers
-        rides_profiles = RideProfile.objects.filter(role=RideProfile.Role.DRIVER, is_approved=False).count()
+        rides_profiles = RideProfile.objects.filter(role=RideProfile.Role.DRIVER, is_approved=False, is_suspended=False).count()
         rides = rides_profiles
         tutoring_tutors = TutorProfile.objects.filter(verification_status="pending").count()
         tutoring = tutoring_tutors
@@ -88,9 +89,23 @@ class AdminReportsView(APIView):
         from apps.reports.models import ProfileReport
 
         wanted = request.query_params.get("status", "pending")
-        qs = ProfileReport.objects.select_related("reporter", "target_user").prefetch_related("evidence")
+        module = (request.query_params.get("module") or "all").strip().lower()
+        base_qs = ProfileReport.objects.select_related("reporter", "target_user").prefetch_related("evidence")
         if wanted != "all":
-            qs = qs.filter(status=wanted)
+            base_qs = base_qs.filter(status=wanted)
+
+        module_filters = {
+            "tutoring": Q(kind=ProfileReport.Kind.TUTOR) | Q(kind=ProfileReport.Kind.STUDENT, source="tutoring"),
+            "printing": Q(kind=ProfileReport.Kind.PRINTER) | Q(kind=ProfileReport.Kind.STUDENT, source="printing"),
+            "rides": Q(kind=ProfileReport.Kind.DRIVER) | Q(kind=ProfileReport.Kind.STUDENT, source__in=["ride", "scheduled_ride", "peer_lift"]),
+            "lost_and_found": Q(kind=ProfileReport.Kind.LOST_AND_FOUND) | Q(kind=ProfileReport.Kind.STUDENT, source="lost_and_found"),
+            "marketplace": Q(kind=ProfileReport.Kind.MARKETPLACE) | Q(kind=ProfileReport.Kind.STUDENT, source="marketplace"),
+        }
+        module_counts = {"all": base_qs.count()}
+        for mod_key, mod_q in module_filters.items():
+            module_counts[mod_key] = base_qs.filter(mod_q).count()
+
+        qs = base_qs.filter(module_filters[module]) if module in module_filters else base_qs
         items = []
         for r in qs[:100]:
             strikes = ProfileReport.objects.filter(
@@ -115,7 +130,7 @@ class AdminReportsView(APIView):
                     for e in r.evidence.all()
                 ],
             })
-        return Response({"results": items})
+        return Response({"results": items, "module_counts": module_counts})
 
     def patch(self, request):
         from apps.reports.models import ProfileReport
@@ -220,6 +235,7 @@ class AdminMarketplaceView(APIView):
                 "course": req.course,
                 "status": req.status,
                 "description": req.description,
+                "image": req.image.url if req.image else None,
                 "requester_id": req.requester_id,
                 "requester_email": req.requester.email,
                 "requester_name": req.requester.full_name,
@@ -393,6 +409,9 @@ class AdminTutoringView(APIView):
                 "scheduled_at": s.scheduled_at.isoformat(),
                 "duration_minutes": s.duration_minutes,
                 "meeting_mode": s.meeting_mode,
+                "meeting_link": s.meeting_link,
+                "location_or_link": s.location_or_link,
+                "started_at": s.started_at.isoformat() if s.started_at else None,
                 "status": s.status,
             })
 
@@ -436,14 +455,20 @@ class AdminTutoringView(APIView):
                 tutor.verification_status = "approved" if approved else "rejected"
                 tutor.is_approved = approved
                 tutor.rejection_reason = "" if approved else reason
-                tutor.reviewed_by = request.user
+                if approved and tutor.admin_suspended:
+                    tutor.admin_suspended = False
+                    tutor.is_active = True
+                    tutor.suspension_reason = ""
+                    tutor.suspended_at = None
+                    tutor.suspension_lifted_at = timezone.now()
+                tutor.reviewed_by = request.user if isinstance(request.user, User) else None
                 tutor.reviewed_at = timezone.now()
                 tutor.save()
                 notify(
                     tutor.user,
                     "Your tutor application was approved. You can now offer sessions."
                     if approved
-                    else f"Your tutor application was rejected: {reason} You can update your proof and reapply.",
+                    else f"Your tutor application was rejected: {reason} You cannot reapply once rejected; only an administrator can enable your tutor profile.",
                     target=tutor,
                 )
                 return Response({"message": "Decision saved", "id": tutor.id, "verification_status": tutor.verification_status, "is_approved": tutor.is_approved})
@@ -545,7 +570,10 @@ class AdminUsersView(APIView):
     def get(self, request):
         users = User.objects.filter(role=User.Role.STUDENT).order_by("-created_at")
         users_data = []
+        from .alumni import get_student_graduation_info, next_extension_session
+
         for u in users:
+            grad = get_student_graduation_info(u)
             users_data.append({
                 "id": u.id,
                 "email": u.email,
@@ -557,6 +585,12 @@ class AdminUsersView(APIView):
                 "is_staff": u.is_staff,
                 "is_admin": is_platform_admin_user(u),
                 "is_email_verified": u.is_email_verified,
+                "enrollment_session": grad["enrollment_session"],
+                "degree_type": grad["degree_type"],
+                "valid_until_session": grad["valid_until_session"],
+                "active_until_session": grad["active_until_session"],
+                "is_alumni": grad["is_alumni"],
+                "next_extension_session": next_extension_session(u),
                 "created_at": u.created_at.isoformat(),
             })
 
@@ -577,7 +611,24 @@ class AdminUsersView(APIView):
         if target_user.role == User.Role.ADMIN:
             return Response({"error": "Administrator accounts cannot be edited here."}, status=status.HTTP_403_FORBIDDEN)
 
-        changes = sorted(k for k in ("is_active", "is_email_verified", "new_password") if k in request.data)
+        from .alumni import format_session, get_student_graduation_info, next_extension_session, parse_session
+
+        changes = sorted(k for k in ("is_active", "is_email_verified", "new_password", "active_until_session", "extend_semester") if k in request.data)
+        if request.data.get("extend_semester"):
+            target_user.active_until_session = next_extension_session(target_user)
+            target_user.is_active = True
+            target_user.disabled_reason = ""
+        elif "active_until_session" in request.data:
+            raw_sess = str(request.data.get("active_until_session") or "").strip()
+            if not raw_sess:
+                target_user.active_until_session = ""
+            else:
+                parsed = parse_session(raw_sess)
+                if not parsed:
+                    return Response({"error": "Invalid session format. Use e.g. SP27 or FA27."}, status=status.HTTP_400_BAD_REQUEST)
+                target_user.active_until_session = format_session(parsed)
+                target_user.is_active = True
+                target_user.disabled_reason = ""
         if "is_active" in request.data:
             target_user.is_active = bool(request.data["is_active"])
             if target_user.is_active:
@@ -595,11 +646,16 @@ class AdminUsersView(APIView):
             target_user.session_version += 1
         target_user.save()
         audit(request, "user_updated", target=target_user, fields=changes)
+        grad = get_student_graduation_info(target_user)
         return Response({
             "message": "User updated successfully",
             "id": target_user.id,
             "is_active": target_user.is_active,
             "role": target_user.role,
+            "valid_until_session": grad["valid_until_session"],
+            "active_until_session": grad["active_until_session"],
+            "is_alumni": grad["is_alumni"],
+            "next_extension_session": next_extension_session(target_user),
         })
 
     def delete(self, request):
@@ -807,3 +863,41 @@ class AdminAuditLogView(APIView):
             for e in page
         ]
         return paginator.get_paginated_response(rows)
+
+
+class AdminChangePasswordView(APIView):
+    """Allows the signed-in admin to change their password directly in the standalone admin_accounts table."""
+
+    permission_classes = [IsPlatformAdmin]
+
+    def post(self, request):
+        from .auth import issue_admin_tokens
+        from .models import AdminAccount
+
+        current_password = str(request.data.get("current_password") or "")
+        new_password = str(request.data.get("new_password") or "")
+        if not current_password or not new_password:
+            return Response({"error": "Current password and new password are required."}, status=status.HTTP_400_BAD_REQUEST)
+        if not request.user.check_password(current_password):
+            return Response({"error": "Current password is incorrect."}, status=status.HTTP_400_BAD_REQUEST)
+        if len(new_password) < 8:
+            return Response({"error": "New password must be at least 8 characters long."}, status=status.HTTP_400_BAD_REQUEST)
+
+        admin_acc = request.user
+        if not isinstance(admin_acc, AdminAccount):
+            admin_acc = AdminAccount.objects.filter(email__iexact=request.user.email).first()
+            if admin_acc is None:
+                return Response({"error": "Admin account record not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        admin_acc.set_password(new_password)
+        admin_acc.session_version += 1
+        admin_acc.password_updated_at = timezone.now()
+        admin_acc.save(update_fields=["password", "session_version", "password_updated_at", "updated_at"])
+        audit(request, "admin_password_changed", target=admin_acc)
+
+        refresh, access = issue_admin_tokens(admin_acc)
+        return Response({
+            "message": "Admin password updated successfully.",
+            "access": str(access),
+            "refresh": str(refresh),
+        })

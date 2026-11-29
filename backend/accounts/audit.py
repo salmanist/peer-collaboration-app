@@ -1,5 +1,5 @@
 """One-line audit trail: audit(request, "action", target=obj, key=value)."""
-from .models import AuditLog
+from .models import AuditLog, User
 
 
 def client_ip(request):
@@ -13,7 +13,7 @@ def audit(request, action, actor=None, target=None, **metadata):
     if actor is not None and not getattr(actor, "is_authenticated", False):
         actor = None
     return AuditLog.objects.create(
-        actor=actor,
+        actor=actor if isinstance(actor, User) else None,
         actor_email=(getattr(actor, "email", "") or metadata.pop("email", ""))[:254],
         action=action,
         target_type=type(target).__name__ if target is not None else "",

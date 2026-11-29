@@ -10,6 +10,8 @@ class ProfileReport(models.Model):
         PRINTER = "printer", "Printer"
         DRIVER = "driver", "Driver"
         STUDENT = "student", "Student"  # a provider reporting the student they served
+        LOST_AND_FOUND = "lost_and_found", "Lost & Found"
+        MARKETPLACE = "marketplace", "Marketplace"
 
     class Reason(models.TextChoices):
         MISCONDUCT = "misconduct", "Misconduct"
@@ -24,9 +26,11 @@ class ProfileReport(models.Model):
         UPHELD = "upheld", "Upheld"
         DISMISSED = "dismissed", "Dismissed"
 
-    kind = models.CharField(max_length=10, choices=Kind.choices)
+    kind = models.CharField(max_length=20, choices=Kind.choices)
     # Which service a student report came from (blank for reports about providers).
     source = models.CharField(max_length=20, blank=True, default="")
+    # Per-item/chat context key for Marketplace & Lost & Found (e.g. "resource:42", "public_request:7", "lf_item:12").
+    context_key = models.CharField(max_length=64, blank=True, default="")
     reporter = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="reports_made"
     )
@@ -45,7 +49,10 @@ class ProfileReport(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        indexes = [models.Index(fields=["kind", "target_user", "status", "counted"])]
+        indexes = [
+            models.Index(fields=["kind", "target_user", "status", "counted"]),
+            models.Index(fields=["kind", "reporter", "target_user", "context_key"]),
+        ]
 
 
 class ReportEvidence(models.Model):

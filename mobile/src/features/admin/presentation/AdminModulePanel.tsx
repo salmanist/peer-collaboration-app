@@ -67,7 +67,7 @@ export function AdminModulePanel({ module, refreshing, pendingCounts, onMutate }
   return <View style={styles.section}>
     <View style={styles.row}>{sections[module].map(tab => {
       const badge = pendingCounts?.[tab.key] || 0;
-      return <Pressable key={tab.key} style={[styles.tab, { flexDirection: "row", alignItems: "center", gap: 6 }, kind === tab.key && styles.selected]} onPress={() => { setKind(tab.key); setPage(1); setSearch(""); setQuery(""); }}>
+      return <Pressable key={tab.key} style={[styles.tab, { flexDirection: "row", alignItems: "center", gap: 6 }, kind === tab.key && styles.selected]} onPress={() => { setKind(tab.key); setPage(1); setSearch(""); setQuery(""); onMutate?.(); }}>
         <Text style={{ color: kind === tab.key ? appColors.white : appColors.primary }}>{tab.label}</Text>
         {badge > 0 && <View style={{ backgroundColor: appColors.danger, borderRadius: 9, minWidth: 18, height: 18, paddingHorizontal: 5, alignItems: "center", justifyContent: "center" }}><Text style={{ color: appColors.white, fontSize: 10, fontWeight: "800" }}>{badge}</Text></View>}
       </Pressable>;
@@ -77,7 +77,7 @@ export function AdminModulePanel({ module, refreshing, pendingCounts, onMutate }
         <Text style={{ color: group === key ? appColors.white : appColors.primary }}>{label}</Text>
       </Pressable>)}</View>}
     <TextInput accessibilityLabel="Search admin records" placeholder="Search by title, email, or record ID" value={search} onChangeText={setSearch} style={styles.input} />
-    <View style={styles.row}><Text>{data?.count ?? 0} records</Text><Pressable onPress={() => setRevision(v => v + 1)}><Text style={styles.link}>Refresh</Text></Pressable></View>
+    <View style={styles.row}><Text>{data?.count ?? 0} records</Text><Pressable onPress={() => { setRevision(v => v + 1); onMutate?.(); }}><Text style={styles.link}>Refresh</Text></Pressable></View>
     {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
     {loading ? <LoadingSkeleton variant="list" /> : data?.results.length === 0 ? <Text>No records found.</Text> : data?.results.map((item, i) => <View key={`${item.id}-${i}`} style={styles.card}>
       <Text style={styles.title}>{item.title}</Text>

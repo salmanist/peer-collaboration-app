@@ -63,6 +63,7 @@ import {
   updateAdminLostFoundItem,
   updateAdminMarketplaceItem,
   updateAdminTutoring,
+  changeAdminPassword,
   deleteAdminUser,
   updateAdminUser,
 } from "../data/adminApi";
@@ -76,6 +77,7 @@ export function AdminCenterScreen() {
   const user = useSessionStore((state) => state.user);
   const isHydrated = useSessionStore((state) => state.isHydrated);
   const updateUser = useSessionStore((state) => state.updateUser);
+  const setAccessToken = useSessionStore((state) => state.setAccessToken);
   const handleSignOut = async () => {
     await signOut();
     router.replace("/(auth)/login");
@@ -138,6 +140,11 @@ export function AdminCenterScreen() {
   const [passwordModalUser, setPasswordModalUser] = useState<AdminUserItem | null>(null);
   const [newUserPassword, setNewUserPassword] = useState("");
   const [isSavingUserPassword, setIsSavingUserPassword] = useState(false);
+  const [adminPwModalOpen, setAdminPwModalOpen] = useState(false);
+  const [adminCurPw, setAdminCurPw] = useState("");
+  const [adminNewPw, setAdminNewPw] = useState("");
+  const [adminConfirmPw, setAdminConfirmPw] = useState("");
+  const [isChangingAdminPw, setIsChangingAdminPw] = useState(false);
 
   // Broadcast Notification states
   const [bTitle, setBTitle] = useState("");
@@ -146,6 +153,7 @@ export function AdminCenterScreen() {
     "general" | "enrollment" | "results" | "sessions" | "events" | "urgent"
   >("general");
   const [bPriority, setBPriority] = useState<"normal" | "high" | "urgent">("normal");
+  const [bIsHighlight, setBIsHighlight] = useState(false);
   const [bImage, setBImage] = useState<{ uri: string; name?: string; type?: string } | null>(null);
   const [isImagePickerOpen, setIsImagePickerOpen] = useState(false);
   const [isPostingBroadcast, setIsPostingBroadcast] = useState(false);
@@ -173,6 +181,7 @@ export function AdminCenterScreen() {
   const fetchAdminBroadcasts = useCampusNotificationStore((state) => state.fetchAdminBroadcasts);
   const createBroadcast = useCampusNotificationStore((state) => state.createBroadcast);
   const deleteBroadcast = useCampusNotificationStore((state) => state.deleteBroadcast);
+  const toggleBroadcastHighlight = useCampusNotificationStore((state) => state.toggleBroadcastHighlight);
 
   const loadData = useCallback(async (isPullToRefresh = false) => {
     if (!isAdmin) return;
@@ -220,6 +229,16 @@ export function AdminCenterScreen() {
   useEffect(() => {
     if (isAdmin) void loadData();
   }, [isAdmin, loadData]);
+
+  // Keep pending approval badges live across all modules (Projects, Notes, Tutors, Printers, Drivers, Reports).
+  useEffect(() => {
+    if (!isAdmin) return;
+    fetchAdminPendingSummary().then(setPendingSummary).catch(() => {});
+    const timer = setInterval(() => {
+      fetchAdminPendingSummary().then(setPendingSummary).catch(() => {});
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [isAdmin, activeTab]);
 
   const topOffset = Math.max(insets.top, Platform.OS === "android" ? (StatusBar.currentHeight || 28) : 20);
 
@@ -690,6 +709,26 @@ export function AdminCenterScreen() {
     Alert.alert(title, msg);
   };
 
+  const handleExtendStudentSemester = (u: AdminUserItem) => {
+    const targetSem = u.next_extension_session || "next semester";
+    confirmAction(
+      "Extend Student Access?",
+      `Extend ${u.full_name}'s student status through ${targetSem} (for covering an extra/failed subject) and keep their account active?`,
+      async () => {
+        try {
+          await updateAdminUser(u.id, { extend_semester: true });
+          const res = await fetchAdminUsers();
+          setUsers(res.users);
+          showNotice("Access Extended", `${u.full_name} is now active through ${targetSem}.`);
+        } catch (err: any) {
+          showNotice("Error", err?.response?.data?.error || "Could not extend student access.");
+        }
+      },
+      `Extend to ${targetSem}`,
+      false,
+    );
+  };
+
   const handleDeleteUser = (u: AdminUserItem) => {
     if (u.id !== user?.id && isUserAdmin(u)) {
       showNotice("Not Allowed", "You cannot delete another administrator's account.");
@@ -834,15 +873,63 @@ export function AdminCenterScreen() {
             <View style={styles.tabSection}>
               <View style={styles.welcomeBanner}>
                 <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 }}>
-                    <MaterialCommunityIcons name="shield-account" size={18} color={appColors.gold} />
-                    <Text style={styles.welcomeTitle}>Welcome, {user?.full_name || "Admin"}</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                      <MaterialCommunityIcons name="shield-account" size={18} color={appColors.gold} />
+                      <Text style={styles.welcomeTitle}>Welcome, {user?.full_name || "Admin"}</Text>
+                    </View>
+                    <Pressable
+                      style={{ flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: appColors.gold, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
+                      onPress={() => {
+                        setAdminCurPw("");
+                        setAdminNewPw("");
+                        setAdminConfirmPw("");
+                        setAdminPwModalOpen(true);
+                      }}
+                    >
+                      <MaterialCommunityIcons name="key-change" size={14} color={appColors.text} />
+                      <Text style={{ color: appColors.text, fontSize: 12, fontWeight: "800" }}>Change Password</Text>
+                    </Pressable>
                   </View>
                   <Text style={styles.welcomeSub}>
                     Platform control center for Fello. Manage all listings, notices, sessions, and students.
                   </Text>
                 </View>
               </View>
+
+              {(pendingSummary?.total || 0) > 0 && (
+                <View style={{ backgroundColor: appColors.white, borderRadius: 14, borderWidth: 1, borderColor: appColors.red200, padding: 14, marginBottom: 14 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+                    <Text style={{ fontSize: 14, fontWeight: "800", color: appColors.text }}>Pending Admin Approvals</Text>
+                    <View style={{ backgroundColor: appColors.danger, borderRadius: 10, minWidth: 20, height: 20, paddingHorizontal: 6, alignItems: "center", justifyContent: "center" }}>
+                      <Text style={{ color: appColors.white, fontSize: 11, fontWeight: "800" }}>{pendingSummary?.total}</Text>
+                    </View>
+                  </View>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    {[
+                      { label: "Projects", count: pendingSummary?.library_projects || 0, onPress: () => openTab("library") },
+                      { label: "Notes", count: pendingSummary?.library_notes || 0, onPress: () => openTab("library") },
+                      { label: "Tutors", count: pendingSummary?.tutoring_tutors || 0, onPress: () => openTab("tutoring", "tutors") },
+                      { label: "Printers", count: pendingSummary?.printing_printers || 0, onPress: () => openTab("printing") },
+                      { label: "Drivers", count: pendingSummary?.rides_profiles || 0, onPress: () => openTab("rides") },
+                      { label: "Reports", count: pendingSummary?.reports || 0, onPress: () => openTab("reports") },
+                    ]
+                      .filter((item) => item.count > 0)
+                      .map((item) => (
+                        <Pressable
+                          key={item.label}
+                          onPress={item.onPress}
+                          style={{ flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: appColors.surfaceMuted, borderWidth: 1, borderColor: appColors.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 }}
+                        >
+                          <Text style={{ fontSize: 12.5, fontWeight: "700", color: appColors.primary }}>{item.label}</Text>
+                          <View style={{ backgroundColor: appColors.danger, borderRadius: 9, minWidth: 18, height: 18, paddingHorizontal: 5, alignItems: "center", justifyContent: "center" }}>
+                            <Text style={{ color: appColors.white, fontSize: 10, fontWeight: "800" }}>{item.count}</Text>
+                          </View>
+                        </Pressable>
+                      ))}
+                  </View>
+                </View>
+              )}
 
               <Text style={styles.sectionHeaderTitle}>System Metrics & Platform Health</Text>
               <View style={styles.kpiGrid}>
@@ -949,6 +1036,40 @@ export function AdminCenterScreen() {
                   })}
                 </View>
 
+                {/* Campus Highlight Toggle */}
+                <Text style={styles.inputLabel}>Campus Highlights</Text>
+                <Pressable
+                  onPress={() => setBIsHighlight((prev) => !prev)}
+                  style={{
+                    alignSelf: "flex-start",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: bIsHighlight ? appColors.primary : appColors.border,
+                    backgroundColor: bIsHighlight ? appColors.primary : appColors.surfaceMuted,
+                    marginBottom: 12,
+                  }}
+                >
+                  <MaterialCommunityIcons
+                    name={bIsHighlight ? "star" : "star-outline"}
+                    size={16}
+                    color={bIsHighlight ? appColors.gold : appColors.textSecondary}
+                  />
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: "800",
+                      color: bIsHighlight ? appColors.gold : appColors.textSecondary,
+                    }}
+                  >
+                    {bIsHighlight ? "Campus Highlight" : "Make Campus Highlight"}
+                  </Text>
+                </Pressable>
+
                 {/* Message Body */}
                 <Text style={styles.inputLabel}>Message Content *</Text>
                 <TextInput
@@ -1003,11 +1124,13 @@ export function AdminCenterScreen() {
                         category: "events",
                         priority: bPriority,
                         image: bImage,
+                        is_highlight: bIsHighlight,
                       });
                       setBTitle("");
                       setBMessage("");
                       setBImage(null);
                       setBPriority("normal");
+                      setBIsHighlight(false);
                       Alert.alert("Success", "Campus notification published to students!");
                     } catch {
                       Alert.alert("Error", "Failed to broadcast notification.");
@@ -1073,7 +1196,37 @@ export function AdminCenterScreen() {
                         <Text style={styles.broadcastAuthorText}>
                           By {item.created_by_name}
                         </Text>
-                        <Pressable
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                          <Pressable
+                            onPress={() => void toggleBroadcastHighlight(item.id, !item.is_highlight)}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 5,
+                              paddingHorizontal: 10,
+                              paddingVertical: 5,
+                              borderRadius: 8,
+                              borderWidth: 1,
+                              borderColor: item.is_highlight ? appColors.primary : appColors.border,
+                              backgroundColor: item.is_highlight ? appColors.primary : appColors.surfaceMuted,
+                            }}
+                          >
+                            <MaterialCommunityIcons
+                              name={item.is_highlight ? "star" : "star-outline"}
+                              size={14}
+                              color={item.is_highlight ? appColors.gold : appColors.textSecondary}
+                            />
+                            <Text
+                              style={{
+                                fontSize: 11.5,
+                                fontWeight: "800",
+                                color: item.is_highlight ? appColors.gold : appColors.textSecondary,
+                              }}
+                            >
+                              {item.is_highlight ? "Highlighted" : "Highlight"}
+                            </Text>
+                          </Pressable>
+                          <Pressable
                           style={styles.broadcastDeleteBtn}
                           onPress={() => {
                             Alert.alert("Deactivate Notice", `Deactivate "${item.title}"?`, [
@@ -1089,6 +1242,7 @@ export function AdminCenterScreen() {
                           <MaterialCommunityIcons name="trash-can-outline" size={15} color={appColors.red500} />
                           <Text style={styles.broadcastDeleteBtnText}>Deactivate</Text>
                         </Pressable>
+                        </View>
                       </View>
                     </View>
                   );
@@ -1209,6 +1363,7 @@ export function AdminCenterScreen() {
                         </Pressable>
                       </View>
                       <Text style={styles.cardDesc}>{req.description}</Text>
+                      {renderUploadedImage(req.image)}
                       <View style={styles.cardMetaRow}>
                         <View style={styles.cardMetaPill}>
                           <MaterialCommunityIcons name="tag-outline" size={12} color={appColors.primary} style={{ marginRight: 4 }} />
@@ -1379,15 +1534,15 @@ export function AdminCenterScreen() {
                         <WarningChip warnings={tutor.warnings} pending={tutor.pending_reports} />
                       </View>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        {tutor.admin_suspended ? null : (
+                        {(!tutor.admin_suspended || tutor.verification_status !== "approved") ? (
                         <View style={[styles.toggleActiveBtn, styles.toggleActiveBtnOn]}>
                           <Text style={styles.toggleActiveBtnText}>
                             {tutor.verification_status === "approved" ? "Approved" : tutor.verification_status === "rejected" ? "Rejected" : "Pending"}
                           </Text>
                         </View>
-                        )}
+                        ) : null}
                         {/* Disabling only applies to an approved tutor (or one that is already disabled) */}
-                        {tutor.is_approved || tutor.admin_suspended ? (
+                        {tutor.is_approved || (tutor.admin_suspended && tutor.verification_status === "approved") ? (
                         <Pressable
                           style={[styles.toggleActiveBtn, tutor.admin_suspended ? { backgroundColor: appColors.danger } : tutor.is_active ? styles.toggleActiveBtnOn : styles.toggleActiveBtnOff]}
                           onPress={() => handleTutorDisabling(tutor)}
@@ -1401,8 +1556,15 @@ export function AdminCenterScreen() {
                       </View>
                     </View>
 
-                    {tutor.admin_suspended && tutor.suspension_reason ? (
-                      <Text style={[styles.cardOwner, { color: appColors.danger, marginBottom: 6 }]}>Disabled: {tutor.suspension_reason}</Text>
+                    {tutor.admin_suspended ? (
+                      <View style={{ backgroundColor: appColors.red50, borderWidth: 1, borderColor: appColors.red300, borderRadius: 8, padding: 8, marginBottom: 8 }}>
+                        <Text style={[styles.cardOwner, { color: appColors.red700, fontWeight: "700" }]}>
+                          {tutor.verification_status === "pending"
+                            ? "Previously disabled by admin - reapplied for approval"
+                            : "Previously disabled by admin"}
+                          {tutor.suspension_reason ? ` (Reason: ${tutor.suspension_reason})` : ""}
+                        </Text>
+                      </View>
                     ) : null}
                     {suspendingTutorId === tutor.id ? (
                       <View style={{ marginBottom: 10, gap: 8 }}>
@@ -1476,7 +1638,7 @@ export function AdminCenterScreen() {
                       ) : (
                         <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
                           <Pressable style={[styles.toggleActiveBtn, { backgroundColor: appColors.primary }]} onPress={() => handleApproveTutor(tutor.id)}>
-                            <Text style={[styles.toggleActiveBtnText, { color: appColors.white }]}>Approve</Text>
+                            <Text style={[styles.toggleActiveBtnText, { color: appColors.white }]}>{tutor.admin_suspended ? "Re-enable" : "Approve"}</Text>
                           </Pressable>
                           {tutor.verification_status !== "rejected" && (
                             <Pressable style={[styles.toggleActiveBtn, { backgroundColor: appColors.danger }]} onPress={() => { setRejectingTutorId(tutor.id); setRejectReason(""); }}>
@@ -1510,6 +1672,40 @@ export function AdminCenterScreen() {
                         {new Date(session.scheduled_at).toLocaleDateString()} • {session.duration_minutes}m ({session.meeting_mode})
                       </Text>
                     </View>
+                    {session.meeting_link ? (
+                      <Pressable
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6,
+                          alignSelf: "flex-start",
+                          backgroundColor: appColors.surfaceMuted,
+                          borderWidth: 1,
+                          borderColor: appColors.primary,
+                          borderRadius: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          marginTop: 6,
+                        }}
+                        onPress={() => {
+                          if (Platform.OS === "web" && typeof window !== "undefined") {
+                            window.open(session.meeting_link!, "_blank", "noopener,noreferrer");
+                          } else {
+                            void Linking.openURL(session.meeting_link!);
+                          }
+                        }}
+                      >
+                        <MaterialCommunityIcons name="video-outline" size={15} color={appColors.primary} />
+                        <Text style={{ color: appColors.primary, fontSize: 12, fontWeight: "700", flexShrink: 1 }} numberOfLines={1}>
+                          Join Meeting: {session.meeting_link}
+                        </Text>
+                        <MaterialCommunityIcons name="open-in-new" size={13} color={appColors.primary} />
+                      </Pressable>
+                    ) : session.location_or_link ? (
+                      <Text style={[styles.cardDesc, { marginTop: 4 }]}>
+                        Location: {session.location_or_link}
+                      </Text>
+                    ) : null}
                     {session.status === "completed" ? <RatingPair ratings={session.ratings} /> : null}
 
                     <View style={styles.statusActionRow}>
@@ -1751,6 +1947,22 @@ export function AdminCenterScreen() {
                           {u.role === "admin" ? <Text style={styles.adminRoleBadge}>ADMIN</Text> : null}
                         </View>
                         <Text style={styles.cardOwner}>{u.email} • {u.department || "LGU"}</Text>
+                        {(u.enrollment_session || u.valid_until_session) ? (
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 4 }}>
+                            {u.is_alumni ? (
+                              <View style={{ backgroundColor: appColors.red50, borderWidth: 1, borderColor: appColors.red300, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
+                                <Text style={{ color: appColors.red700, fontSize: 11, fontWeight: "800" }}>
+                                  ALUMNI (Expired {u.valid_until_session})
+                                </Text>
+                              </View>
+                            ) : (
+                              <Text style={{ color: appColors.textSecondary, fontSize: 11.5, fontWeight: "600" }}>
+                                {u.degree_type || "BS (4 yr)"} • {u.enrollment_session} → {u.valid_until_session}
+                                {u.active_until_session ? " (Extended)" : ""}
+                              </Text>
+                            )}
+                          </View>
+                        ) : null}
                       </View>
                       <Pressable
                         style={[styles.toggleActiveBtn, u.is_active ? styles.toggleActiveBtnOn : styles.toggleActiveBtnOff]}
@@ -1761,7 +1973,17 @@ export function AdminCenterScreen() {
                         </Text>
                       </Pressable>
                     </View>
-                    <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 10 }}>
+                    <View style={{ flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                      {!isUserAdmin(u) && (
+                        <Pressable
+                          style={[styles.toggleActiveBtn, { backgroundColor: u.is_alumni ? appColors.gold : appColors.surfaceMuted, borderWidth: 1, borderColor: appColors.border }]}
+                          onPress={() => handleExtendStudentSemester(u)}
+                        >
+                          <Text style={[styles.toggleActiveBtnText, { color: appColors.text }]}>
+                            {`Extend to ${u.next_extension_session || "+1 Sem"}`}
+                          </Text>
+                        </Pressable>
+                      )}
                       <Pressable
                         style={[styles.toggleActiveBtn, { backgroundColor: appColors.primary }]}
                         onPress={() => {
@@ -1786,6 +2008,81 @@ export function AdminCenterScreen() {
           )}
         </ScrollView>
       )}
+
+      {/* Modal for Changing Admin Own Password (synced to admin_accounts table) */}
+      <Modal visible={adminPwModalOpen} transparent animationType="fade" onRequestClose={() => setAdminPwModalOpen(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Change Admin Password</Text>
+              <Pressable onPress={() => setAdminPwModalOpen(false)} style={styles.modalCloseBtn}>
+                <MaterialCommunityIcons name="close" size={20} color={appColors.textSecondary} />
+              </Pressable>
+            </View>
+            <View style={{ gap: 10, marginBottom: 14 }}>
+              <PasswordInput
+                value={adminCurPw}
+                onChangeText={setAdminCurPw}
+                placeholder="Current password"
+              />
+              <PasswordInput
+                value={adminNewPw}
+                onChangeText={setAdminNewPw}
+                placeholder="New password (min 8 characters)"
+              />
+              <PasswordInput
+                value={adminConfirmPw}
+                onChangeText={setAdminConfirmPw}
+                placeholder="Confirm new password"
+              />
+            </View>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <Pressable
+                style={[styles.toggleActiveBtn, styles.toggleActiveBtnOff]}
+                onPress={() => setAdminPwModalOpen(false)}
+                disabled={isChangingAdminPw}
+              >
+                <Text style={styles.toggleActiveBtnText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.toggleActiveBtn, { backgroundColor: appColors.primary }]}
+                disabled={isChangingAdminPw}
+                onPress={async () => {
+                  if (!adminCurPw || !adminNewPw) {
+                    showNotice("Missing fields", "Please enter your current password and a new password.");
+                    return;
+                  }
+                  if (adminNewPw.length < 8) {
+                    showNotice("Too short", "New password must be at least 8 characters long.");
+                    return;
+                  }
+                  if (adminNewPw !== adminConfirmPw) {
+                    showNotice("Mismatch", "New password and confirmation do not match.");
+                    return;
+                  }
+                  setIsChangingAdminPw(true);
+                  try {
+                    const res = await changeAdminPassword(adminCurPw, adminNewPw);
+                    await setAccessToken(res.access, res.refresh);
+                    setAdminPwModalOpen(false);
+                    showNotice("Password Updated", "Your admin password has been updated and synced.");
+                  } catch (err: any) {
+                    showNotice("Error", err?.response?.data?.error || err?.response?.data?.detail || "Could not update password.");
+                  } finally {
+                    setIsChangingAdminPw(false);
+                  }
+                }}
+              >
+                {isChangingAdminPw ? (
+                  <ActivityIndicator size="small" color={appColors.white} />
+                ) : (
+                  <Text style={[styles.toggleActiveBtnText, { color: appColors.white }]}>Save Password</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Modal for Editing Student Password */}
       <Modal visible={!!passwordModalUser} transparent animationType="fade" onRequestClose={() => setPasswordModalUser(null)}>
@@ -2809,6 +3106,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: appColors.border,
   },
+  submitModalBtn: { backgroundColor: appColors.primary, borderRadius: 12, paddingVertical: 13, alignItems: "center", justifyContent: "center" },
+  submitModalBtnText: { color: appColors.gold, fontSize: 14, fontWeight: "800" },
   broadcastCardImage: {
     width: "100%",
     height: 130,
