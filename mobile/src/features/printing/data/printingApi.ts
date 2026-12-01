@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 
 import { apiClient } from "../../../core/network/apiClient";
+import { appendImageToFormData, multipartConfig, type PickedImage } from "../../../core/network/imageUpload";
 
 export type PrintStatus = "open" | "accepted" | "done" | "cancelled";
 
@@ -24,6 +25,8 @@ export interface PrintRequest {
   requester: PrintUser;
   printer: PrintUser | null;
   target_printer: PrintUser | null;
+  printer_photo?: string | null;
+  target_printer_photo?: string | null;
   document: string;
   document_name: string;
   page_range: string;
@@ -42,6 +45,7 @@ export interface PrinterProfile {
   id: number;
   full_name: string;
   department: string;
+  photo?: string | null;
   location_note: string;
   supports_color: boolean;
   supports_double_sided: boolean;
@@ -144,8 +148,13 @@ export async function getMyPrinterProfile() {
   }
 }
 
-export async function saveMyPrinterProfile(settings: PrinterSettings) {
-  const { data } = await apiClient.put<PrinterProfile>("/printing/printers/me/", settings);
+// A new photo replaces the old one, removePhoto deletes it, and neither keeps it.
+export async function saveMyPrinterProfile(settings: PrinterSettings, photo?: PickedImage | null, removePhoto = false) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(settings)) form.append(key, String(value));
+  if (photo) await appendImageToFormData(form, "photo", photo);
+  else if (removePhoto) form.append("remove_photo", "true");
+  const { data } = await apiClient.put<PrinterProfile>("/printing/printers/me/", form, multipartConfig());
   return data;
 }
 

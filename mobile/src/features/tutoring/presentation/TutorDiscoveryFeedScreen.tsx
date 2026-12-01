@@ -19,6 +19,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 
 import { useSessionStore } from "../../../core/auth/session";
 import { SkeletonList, TutorCardSkeleton } from "../../../core/components/Skeleton";
+import { ProfileAvatar } from "../../../core/components/ProfilePhoto";
 import { ModuleOptionsMenu, type ModuleDropdownItem } from "../../../core/components/ModuleOptionsMenu";
 import { useDataStore } from "../../../core/store/DataStoreContext";
 import { fetchTutors } from "../data/tutoringApi";
@@ -247,9 +248,7 @@ export function TutorDiscoveryFeedScreen() {
                 onPress={() => router.push(`/(app)/tutoring/tutors/${item.id}`)}
               >
                 <View style={styles.cardHeader}>
-                  <View style={styles.avatar}>
-                    <MaterialCommunityIcons name="account" size={24} color={appColors.primary} />
-                  </View>
+                  <ProfileAvatar uri={item.photo} name={item.tutor_name} size={46} />
                   <View style={styles.tutorHeaderInfo}>
                     <View style={styles.nameRow}>
                       <Text style={styles.tutorName} numberOfLines={1}>{cleanSampleText(item.tutor_name)}</Text>
@@ -508,19 +507,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 14,
     marginBottom: 12,
-  },
-  avatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: appColors.sageTint,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  avatarText: {
-    fontSize: 19,
-    fontWeight: "900",
-    color: appColors.gold,
   },
   tutorHeaderInfo: {
     flex: 1,

@@ -2,7 +2,7 @@ import axios, { AxiosError } from "axios";
 import Constants from "expo-constants";
 import { NativeModules, Platform } from "react-native";
 
-import { getSessionSnapshot } from "../auth/session";
+import { getSessionSnapshot, useSessionStore } from "../auth/session";
 
 function resolveApiBaseUrl(): string {
   if (Platform.OS === "web") {
@@ -66,6 +66,9 @@ async function refreshAccessToken(): Promise<string | null> {
     // A temporary API outage is not an expired login. Only discard the session
     // when the server actually rejects the refresh token.
     if (axios.isAxiosError(error) && [400, 401].includes(error.response?.status || 0)) {
+      if (error.response?.data?.code === "alumni_expired") {
+        useSessionStore.setState({ signOutNotice: error.response.data.detail });
+      }
       await clearSession();
     }
     return null;

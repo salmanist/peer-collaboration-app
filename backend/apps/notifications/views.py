@@ -47,6 +47,8 @@ class StudentNotificationListView(APIView):
             if cache.add("tutoring_reminders_tick", "1", timeout=60):
                 from apps.peer_tutoring.lifecycle import send_session_reminders
                 send_session_reminders()
+            from accounts.alumni_notices import sweep_new_alumni
+            sweep_new_alumni()
         except Exception:
             pass
         is_real_user = isinstance(request.user, AccountsUser)

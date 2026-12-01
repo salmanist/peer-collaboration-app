@@ -37,6 +37,7 @@ export interface TutorProfile {
   tutor_email: string;
   tutor_department: string;
   tutor_enrollment_year: string | null;
+  photo?: string | null;
   profile_type: ProfileType;
 
   headline: string;

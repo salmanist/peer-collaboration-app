@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from common.photos import profile_photo_field
+
 from .models import (
     AcademicCourse,
     CollaborationRequest,
@@ -65,6 +67,7 @@ class TutorProfileSerializer(serializers.ModelSerializer):
     recent_reviews = serializers.SerializerMethodField()
     documents = TutorProofDocumentSerializer(many=True, read_only=True)
     proof_links = serializers.ListField(child=serializers.URLField(), required=False, max_length=MAX_PROOF_LINKS)
+    photo = profile_photo_field(required=False)
 
     class Meta:
         model = TutorProfile
@@ -75,6 +78,7 @@ class TutorProfileSerializer(serializers.ModelSerializer):
             "tutor_email",
             "tutor_department",
             "tutor_enrollment_year",
+            "photo",
             "profile_type",
             "headline",
             "bio",
@@ -170,6 +174,8 @@ class TutorProfileSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         if self.instance is not None and self.instance.verification_status == TutorProfile.VerificationStatus.REJECTED:
             raise serializers.ValidationError({"detail": "You cannot reapply because an administrator has already rejected your application. Only an administrator can enable your tutor profile."})
+        if not attrs.get("photo") and not (self.instance and self.instance.photo):
+            raise serializers.ValidationError({"photo": "Please add a profile photo."})
         attrs["is_free"] = True
         attrs["hourly_fee"] = None
         if self.instance is not None and self.instance.admin_suspended:

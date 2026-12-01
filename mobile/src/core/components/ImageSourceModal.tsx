@@ -16,7 +16,7 @@ import * as ImagePicker from "expo-image-picker";
 export interface ImageSourceModalProps {
   visible: boolean;
   onClose: () => void;
-  onImageSelected: (image: { uri: string; name?: string; type?: string }) => void;
+  onImageSelected: (image: { uri: string; name?: string; type?: string; size?: number }) => void;
   title?: string;
   aspect?: [number, number];
   allowsEditing?: boolean;
@@ -138,6 +138,7 @@ export const ImageSourceModal: React.FC<ImageSourceModalProps> = ({
           uri: asset.uri,
           name: asset.fileName || `photo_${Date.now()}.jpg`,
           type: asset.mimeType || "image/jpeg",
+          size: asset.fileSize,
         });
       }
     } catch {
@@ -170,6 +171,7 @@ export const ImageSourceModal: React.FC<ImageSourceModalProps> = ({
           uri: asset.uri,
           name: asset.fileName || `photo_${Date.now()}.jpg`,
           type: asset.mimeType || "image/jpeg",
+          size: asset.fileSize,
         });
       }
     } catch {

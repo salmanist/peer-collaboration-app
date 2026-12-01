@@ -7,6 +7,8 @@ class PrinterProfile(models.Model):
     """A row here is what makes a student a printer - no separate flag on User."""
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="printer_profile")
+    # null (not just blank) so older code sharing this database can still insert rows.
+    photo = models.ImageField(upload_to="profile_photos/", null=True, blank=True)
     location_note = models.CharField(max_length=100, blank=True, default="")
     supports_color = models.BooleanField(default=False)
     supports_double_sided = models.BooleanField(default=False)

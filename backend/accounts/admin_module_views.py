@@ -13,6 +13,7 @@ from apps.printing.models import PrinterProfile, PrintRating, PrintRequest
 from apps.rides.models import Ride, RideJoinRequest
 from apps.ondemand.models import OnDemandRide, PeerRideRequest, RideProfile
 from common.notifications import notify
+from common.photos import photo_url
 from .admin_views import IsPlatformAdmin
 
 
@@ -95,6 +96,8 @@ def serialize_item(item, owner_field, request=None, extra=None):
         files.append({"name": os.path.basename(item.document.name) or "Print Document", "url": url})
     data = {"id": item.pk, "title": title, "description": details, "status": state,
             "owner_email": owner.email, "created_at": item.created_at, "actions": actions_for(item), "files": files}
+    if isinstance(item, (RideProfile, PrinterProfile)):
+        data["photo"] = photo_url(item, request)
     data.update(extra or {})
     return data
 

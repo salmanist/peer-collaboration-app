@@ -15,6 +15,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ModuleOptionsMenu, type ModuleDropdownItem } from "../../../core/components/ModuleOptionsMenu";
+import { ProfileAvatar } from "../../../core/components/ProfilePhoto";
 import { getMyPrinterProfile, listMyPrintRequests, listPrinters, type PrinterProfile } from "../data/printingApi";
 import { Stars } from "./printUi";
 
@@ -219,9 +220,7 @@ export default function PrintCentreScreen() {
               }
             >
               <View style={styles.cardHeader}>
-                <View style={styles.printerAvatarCircle}>
-                  <MaterialCommunityIcons name="printer-outline" size={22} color={appColors.primary} />
-                </View>
+                <ProfileAvatar uri={item.photo} name={item.full_name} size={44} />
 
                 <View style={{ flex: 1, gap: 2 }}>
                   <View style={styles.printerTitleRow}>
@@ -470,14 +469,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 12,
-  },
-  printerAvatarCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: appColors.surfaceMuted,
-    alignItems: "center",
-    justifyContent: "center",
   },
   printerTitleRow: {
     flexDirection: "row",

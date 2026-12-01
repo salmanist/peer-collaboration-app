@@ -50,12 +50,15 @@ export default function LoginScreen() {
     void getRememberedEmail().then((saved) => saved && setEmail((current) => current || saved));
   }, []);
   const [error, setError] = useState<string | null>(null);
+  const signOutNotice = useSessionStore((state) => state.signOutNotice);
+  const banner = error ?? signOutNotice;
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const topOffset = Math.max(insets.top, Platform.OS === "android" ? (StatusBar.currentHeight || 28) : 20);
 
   const handleSubmit = async () => {
     setError(null);
+    useSessionStore.setState({ signOutNotice: null });
     setIsSubmitting(true);
     try {
       const data = await login(email.trim().toLowerCase(), password);
@@ -95,10 +98,10 @@ export default function LoginScreen() {
 
         {/* Full-Screen Form Container (No floating dialog box) */}
         <View style={styles.formContainer}>
-          {error ? (
-            <View style={styles.errorBannerRow}>
+          {banner ? (
+            <View style={styles.errorBannerRow} accessibilityRole="alert">
               <MaterialCommunityIcons name="alert-circle-outline" size={16} color={appColors.red700} />
-              <Text style={styles.errorBanner}>{error}</Text>
+              <Text style={styles.errorBanner}>{banner}</Text>
             </View>
           ) : null}
 

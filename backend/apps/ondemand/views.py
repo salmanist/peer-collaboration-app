@@ -28,6 +28,7 @@ from .serializers import (
     PeerRideRequestCreateSerializer,
     PeerRideRequestSerializer,
     PlaceSerializer,
+    DriverPhotoSerializer,
     RideProfileSerializer,
     RideRequestSerializer,
 )
@@ -49,6 +50,17 @@ class MyRideProfileView(APIView):
 
     def get(self, request):
         return Response(RideProfileSerializer(_ensure_profile(request.user)).data)
+
+    def patch(self, request):
+        """A driver adds or replaces their photo. Approval is left as it is."""
+        profile = _ensure_profile(request.user)
+        if profile.role != RideProfile.Role.DRIVER:
+            return _error("You are not a driver.")
+        serializer = DriverPhotoSerializer(profile, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        profile.photo = serializer.validated_data["photo"]
+        profile.save(update_fields=["photo"])
+        return Response(RideProfileSerializer(profile).data)
 
 
 class DriverApplyView(APIView):

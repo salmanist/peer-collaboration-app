@@ -33,6 +33,7 @@ import {
 } from "../data/printingApi";
 import { Stars, describeSettings, statusConfig } from "./printUi";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
+import { ProfileAvatar } from "../../../core/components/ProfilePhoto";
 import { confirmAction } from "../../../core/ui/confirmAction";
 
 export default function PrintRequestDetailScreen() {
@@ -154,9 +155,7 @@ export default function PrintRequestDetailScreen() {
 
             {request.target_printer && request.status === "open" && (
               <View style={styles.personRow}>
-                <View style={[styles.avatarMini, { backgroundColor: appColors.surfaceMuted }]}>
-                  <MaterialCommunityIcons name="printer" size={14} color={appColors.primary} />
-                </View>
+                <ProfileAvatar uri={request.target_printer_photo} name={request.target_printer.full_name} size={28} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.personRole}>Sent specifically to</Text>
                   <Text style={styles.personName}>
@@ -168,9 +167,7 @@ export default function PrintRequestDetailScreen() {
 
             {request.printer && (
               <View style={styles.personRow}>
-                <View style={[styles.avatarMini, { backgroundColor: appColors.surfaceMuted }]}>
-                  <MaterialCommunityIcons name="printer-check" size={14} color={appColors.primary} />
-                </View>
+                <ProfileAvatar uri={request.printer_photo} name={request.printer.full_name} size={28} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.personRole}>Assigned Printer</Text>
                   <Text style={styles.personName}>{request.printer.full_name || request.printer.email}</Text>

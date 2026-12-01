@@ -9,6 +9,7 @@ from rest_framework.pagination import PageNumberPagination
 from accounts.models import StudentRoster, User
 from common.models import Department
 from common.notifications import notify
+from common.photos import photo_url
 from apps.lost_and_found.models import ItemClaim, LostAndFoundItem
 from apps.peer_tutoring.models import (
     AcademicCourse,
@@ -373,6 +374,7 @@ class AdminTutoringView(APIView):
                 "user_id": t.user_id,
                 "email": t.user.email,
                 "name": t.user.full_name,
+                "photo": photo_url(t, request),
                 "roll_no": t.user.roll_number,
                 "department": t.user.department,
                 "subjects": t.subjects,
@@ -570,8 +572,9 @@ class AdminUsersView(APIView):
     def get(self, request):
         users = User.objects.filter(role=User.Role.STUDENT).order_by("-created_at")
         users_data = []
-        from .alumni import get_student_graduation_info, next_extension_session
+        from .alumni import get_student_graduation_info, next_extension_session, next_summer_session
 
+        summer_session = next_summer_session()
         for u in users:
             grad = get_student_graduation_info(u)
             users_data.append({
@@ -591,6 +594,7 @@ class AdminUsersView(APIView):
                 "active_until_session": grad["active_until_session"],
                 "is_alumni": grad["is_alumni"],
                 "next_extension_session": next_extension_session(u),
+                "next_summer_session": summer_session,
                 "created_at": u.created_at.isoformat(),
             })
 
@@ -611,11 +615,17 @@ class AdminUsersView(APIView):
         if target_user.role == User.Role.ADMIN:
             return Response({"error": "Administrator accounts cannot be edited here."}, status=status.HTTP_403_FORBIDDEN)
 
-        from .alumni import format_session, get_student_graduation_info, next_extension_session, parse_session
+        from .alumni import format_session, get_student_graduation_info, next_extension_session, next_summer_session, parse_session
 
-        changes = sorted(k for k in ("is_active", "is_email_verified", "new_password", "active_until_session", "extend_semester") if k in request.data)
-        if request.data.get("extend_semester"):
-            target_user.active_until_session = next_extension_session(target_user)
+        from .alumni_notices import notify_access_extended
+
+        valid_before = get_student_graduation_info(target_user)["valid_until_session"]
+        changes = sorted(k for k in ("is_active", "is_email_verified", "new_password", "active_until_session", "extend_semester", "extend_summer") if k in request.data)
+        if request.data.get("extend_semester") or request.data.get("extend_summer"):
+            # One field holds the single active extension, so either choice replaces the other.
+            target_user.active_until_session = (
+                next_summer_session() if request.data.get("extend_summer") else next_extension_session(target_user)
+            )
             target_user.is_active = True
             target_user.disabled_reason = ""
         elif "active_until_session" in request.data:
@@ -647,6 +657,7 @@ class AdminUsersView(APIView):
         target_user.save()
         audit(request, "user_updated", target=target_user, fields=changes)
         grad = get_student_graduation_info(target_user)
+        notify_access_extended(target_user, valid_before, grad["valid_until_session"])
         return Response({
             "message": "User updated successfully",
             "id": target_user.id,
@@ -656,6 +667,7 @@ class AdminUsersView(APIView):
             "active_until_session": grad["active_until_session"],
             "is_alumni": grad["is_alumni"],
             "next_extension_session": next_extension_session(target_user),
+            "next_summer_session": next_summer_session(),
         })
 
     def delete(self, request):

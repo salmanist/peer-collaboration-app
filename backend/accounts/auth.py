@@ -19,6 +19,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from .audit import audit, client_ip
 from .alumni import ALUMNI_LOGIN_ERROR, get_student_graduation_info
+from .alumni_notices import notify_if_newly_expired
 from .models import AdminAccount, User
 
 # The admin account may only reach these API areas; everything else is student functionality.
@@ -38,6 +39,7 @@ class RoleAwareJWTAuthentication(JWTAuthentication):
         if int(validated_token.get("sv", 0)) != user.session_version:
             raise AuthenticationFailed("Session expired. Please sign in again.", code="session_revoked")
         if user.role == User.Role.STUDENT and get_student_graduation_info(user)["is_alumni"]:
+            notify_if_newly_expired(user)
             raise AuthenticationFailed(ALUMNI_LOGIN_ERROR, code="alumni_expired")
         return user
 
@@ -176,6 +178,7 @@ class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
             and get_student_graduation_info(user)["is_alumni"]
             and user.check_password(attrs.get("password", ""))
         ):
+            notify_if_newly_expired(user)
             raise AuthenticationFailed(ALUMNI_LOGIN_ERROR, code="alumni_expired")
 
         try:
@@ -237,7 +240,8 @@ class RoleTokenRefreshSerializer(TokenRefreshSerializer):
         if user is None or not user.is_active or int(old.get("sv", 0)) != user.session_version:
             raise InvalidToken("Session expired")
         if user.role == User.Role.STUDENT and get_student_graduation_info(user)["is_alumni"]:
-            raise InvalidToken(ALUMNI_LOGIN_ERROR)
+            notify_if_newly_expired(user)
+            raise InvalidToken(ALUMNI_LOGIN_ERROR, code="alumni_expired")
         data = super().validate(attrs)
         if user.is_admin:
             # Rotation must not extend an admin session beyond its original 8-hour window.

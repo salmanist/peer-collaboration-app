@@ -9,7 +9,9 @@ Academic calendar:
 - Fall   (FA): Jul 1 - Dec 31  (half = 1)
 
 Admins can extend a student's access by setting `user.active_until_session`
-(e.g. "FA27") when a student is covering an extra/failed subject.
+(e.g. "FA27") when a student is covering an extra/failed subject. Only one extension exists at a time:
+- a semester extension is stored as "FA27" / "SP27";
+- a summer extension is stored as "SU27" and lasts until 31 August of that year.
 """
 from __future__ import annotations
 
@@ -28,8 +30,8 @@ _TWO_YEAR_RE = re.compile(
 )
 
 ALUMNI_LOGIN_ERROR = (
-    "Your student account has expired because your degree session has completed (Alumni). "
-    "If you are covering an extra subject, please contact Student Affairs to extend your access."
+    "Your degree programme has ended, so your access has been removed. "
+    "If you are enrolling for an extra semester, please contact the admin."
 )
 
 
@@ -74,6 +76,41 @@ def add_semesters(session: tuple[int, int], semesters: int) -> tuple[int, int]:
     return from_ordinal(session_ordinal(session) + semesters)
 
 
+_SUMMER_RE = re.compile(r"^\s*(?:SUMMER|SU)[-_\s]?(\d{2,4})\s*$", re.IGNORECASE)
+
+
+def parse_summer(text: str | None) -> int | None:
+    """Year of a summer extension such as "SU27", else None."""
+    m = _SUMMER_RE.match(str(text or ""))
+    return _normalize_year(m.group(1)) if m else None
+
+
+def summer_end(year: int) -> date:
+    return date(year, 8, 31)
+
+
+def format_summer(year: int) -> str:
+    return f"SU{year % 100:02d}"
+
+
+def next_summer_session(today: date | None = None) -> str:
+    """The next summer that has not ended yet, e.g. "SU27" in December 2026."""
+    d = today or timezone.localdate()
+    return format_summer(d.year if d <= summer_end(d.year) else d.year + 1)
+
+
+def session_end_date(text: str | None) -> date | None:
+    """Last day of an SPxx, FAxx or SUxx session (None if unreadable)."""
+    summer = parse_summer(text)
+    if summer:
+        return summer_end(summer)
+    session = parse_session(text)
+    if not session:
+        return None
+    year, half = session
+    return date(year, 6, 30) if half == 0 else date(year, 12, 31)
+
+
 def current_session(today: date | None = None) -> tuple[int, int]:
     d = today or timezone.localdate()
     return (d.year, 0 if d.month <= 6 else 1)
@@ -113,7 +150,9 @@ def get_student_graduation_info(user, today: date | None = None) -> dict:
 
     enroll_sess = extract_enrollment_session(user.email, enroll_raw, roll_raw)
     years, degree_label = detect_degree_years(user.email, roll_raw, dept_raw, enroll_raw)
-    override_sess = parse_session(getattr(user, "active_until_session", ""))
+    override_raw = getattr(user, "active_until_session", "")
+    summer_year = parse_summer(override_raw)
+    override_sess = None if summer_year else parse_session(override_raw)
 
     base_expiry = add_semesters(enroll_sess, years * 2) if enroll_sess else None
     effective_expiry = base_expiry
@@ -122,14 +161,19 @@ def get_student_graduation_info(user, today: date | None = None) -> dict:
 
     cur = current_session(today)
     is_alumni = bool(effective_expiry and session_ordinal(cur) > session_ordinal(effective_expiry))
+    valid_until = format_session(effective_expiry)
+    # A summer extension only matters if it ends later than the student's normal access.
+    if summer_year and effective_expiry and summer_end(summer_year) > session_end_date(valid_until):
+        valid_until = format_summer(summer_year)
+        is_alumni = (today or timezone.localdate()) > summer_end(summer_year)
 
     return {
         "enrollment_session": format_session(enroll_sess),
         "degree_type": degree_label,
         "degree_years": years,
         "base_expiry_session": format_session(base_expiry),
-        "valid_until_session": format_session(effective_expiry),
-        "active_until_session": format_session(override_sess),
+        "valid_until_session": valid_until,
+        "active_until_session": format_summer(summer_year) if summer_year else format_session(override_sess),
         "is_alumni": is_alumni,
     }
 
@@ -163,7 +207,9 @@ def next_extension_session(user, today: date | None = None) -> str:
     """
     info = get_student_graduation_info(user, today)
     cur = current_session(today)
-    valid = parse_session(info["valid_until_session"])
+    # A summer extension is replaced by the semester one, so count from the normal end session.
+    summer = parse_summer(info["valid_until_session"])
+    valid = parse_session(info["base_expiry_session"] if summer else info["valid_until_session"])
     if not valid or session_ordinal(valid) < session_ordinal(cur):
         return format_session(cur)
     return format_session(add_semesters(valid, 1))

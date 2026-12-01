@@ -18,6 +18,8 @@ class RideProfile(models.Model):
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="ride_profile")
     role = models.CharField(max_length=6, choices=Role.choices)
+    # null (not just blank) so older code sharing this database can still insert rows.
+    photo = models.ImageField(upload_to="profile_photos/", null=True, blank=True)
     # Vehicle details - only filled in for drivers.
     vehicle_make = models.CharField(max_length=50, blank=True)
     vehicle_model = models.CharField(max_length=50, blank=True)
@@ -196,6 +198,7 @@ def reset_to_rider(profile):
     profile.role = RideProfile.Role.RIDER
     profile.vehicle_make = profile.vehicle_model = profile.vehicle_colour = profile.plate_number = ""
     profile.vehicle_seats = None
+    profile.photo = None
     profile.is_approved = False
     profile.is_online = False
     profile.last_lat = profile.last_lng = profile.last_seen = None

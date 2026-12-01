@@ -45,7 +45,7 @@ class RegisterSerializer(serializers.ModelSerializer):
         alumni, expired_at = is_roster_entry_alumni(roster)
         if alumni:
             raise serializers.ValidationError(
-                f"This email belongs to a graduated (Alumni) session (valid until {expired_at}) and cannot register. If you are covering an extra subject, please contact Student Affairs."
+                f"Your degree programme ended after {expired_at}, so you cannot register. If you are enrolling for an extra semester, please contact the admin."
             )
         if User.objects.filter(email=email).exists():
             raise serializers.ValidationError("An account with this email already exists.")

@@ -84,6 +84,7 @@ export interface AdminTutorItem {
   user_id: number;
   email: string;
   name: string;
+  photo?: string | null;
   roll_no?: string;
   department?: string;
   subjects: string[];
@@ -153,6 +154,7 @@ export interface AdminUserItem {
   active_until_session?: string;
   is_alumni?: boolean;
   next_extension_session?: string;
+  next_summer_session?: string;
   created_at: string;
 }
 

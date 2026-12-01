@@ -15,8 +15,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 
 import { Skeleton } from "../../../core/components/Skeleton";
-import { applyToDrive, getMyRideProfile, stopDriving, type RideProfile } from "../data/ondemandApi";
+import { applyToDrive, getMyRideProfile, stopDriving, updateDriverPhoto, type RideProfile } from "../data/ondemandApi";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
+import { ProfilePhotoField } from "../../../core/components/ProfilePhoto";
+import type { PickedImage } from "../../../core/network/imageUpload";
 
 const SEAT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
 
@@ -32,6 +34,8 @@ export default function OnDemandSettingsScreen() {
   const [vehicleColour, setVehicleColour] = useState("");
   const [plateNumber, setPlateNumber] = useState("");
   const [vehicleSeats, setVehicleSeats] = useState("3");
+  const [photo, setPhoto] = useState<PickedImage | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [isConfirmingStop, setIsConfirmingStop] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
@@ -60,6 +64,11 @@ export default function OnDemandSettingsScreen() {
 
   const submitApplication = async () => {
     setError(null);
+    if (!photo) {
+      setPhotoError("Please add a profile photo.");
+      setError("Please add a profile photo.");
+      return;
+    }
     if (!vehicleMake.trim() || !vehicleModel.trim() || !vehicleColour.trim() || !plateNumber.trim()) {
       setError("Please fill in all vehicle information.");
       return;
@@ -78,11 +87,27 @@ export default function OnDemandSettingsScreen() {
         vehicle_colour: vehicleColour.trim(),
         plate_number: plateNumber.trim(),
         vehicle_seats: seats,
-      });
+      }, photo);
       setProfile(updated);
+      setPhoto(null);
     } catch (err: any) {
       setError(readError(err, "Couldn't send your application. Please try again."));
     } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const changePhoto = async (image: PickedImage) => {
+    setError(null);
+    setPhotoError(null);
+    setPhoto(image);
+    setIsBusy(true);
+    try {
+      setProfile(await updateDriverPhoto(image));
+    } catch (err: any) {
+      setPhotoError(readError(err, "Couldn't save your photo. Please try again."));
+    } finally {
+      setPhoto(null);
       setIsBusy(false);
     }
   };
@@ -147,6 +172,18 @@ export default function OnDemandSettingsScreen() {
 
         {!isDriver && (
           <View style={styles.card}>
+            <ProfilePhotoField
+              required
+              picked={photo}
+              error={photoError}
+              disabled={isBusy}
+              onPick={(image) => {
+                setPhoto(image);
+                setPhotoError(null);
+                setError(null);
+              }}
+            />
+
             <Text style={styles.cardSectionHeading}>Vehicle Information</Text>
 
             {/* Make */}
@@ -236,6 +273,15 @@ export default function OnDemandSettingsScreen() {
 
         {isDriver && (
           <View style={{ gap: 14 }}>
+            <ProfilePhotoField
+              required
+              picked={photo}
+              currentUrl={profile.photo}
+              error={photoError || (profile.photo ? null : "Add a profile photo so riders can recognise you.")}
+              disabled={isBusy}
+              onPick={changePhoto}
+            />
+
             {/* Status Card */}
             <View style={styles.card}>
               <View style={styles.statusHeaderRow}>

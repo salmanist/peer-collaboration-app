@@ -8,11 +8,14 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from common.notifications import notify, notify_admins
+from common.photos import profile_photo_field
 
 from .models import PrinterProfile, PrintRating, PrintRequest
 from .serializers import PrinterProfileSerializer, PrintRatingSerializer, PrintRequestSerializer
 
-QUERYSET = PrintRequest.objects.select_related("requester", "printer", "target_printer", "rating")
+QUERYSET = PrintRequest.objects.select_related(
+    "requester", "printer", "printer__printer_profile", "target_printer", "target_printer__printer_profile", "rating"
+)
 
 
 def printer_queryset():
@@ -95,9 +98,18 @@ class PrinterListView(generics.ListAPIView):
 
 
 class PrinterProfileInputSerializer(serializers.ModelSerializer):
+    photo = profile_photo_field(required=False)
+    remove_photo = serializers.BooleanField(required=False, write_only=True)
+
     class Meta:
         model = PrinterProfile
-        fields = ["location_note", "supports_color", "supports_double_sided"]
+        fields = ["location_note", "supports_color", "supports_double_sided", "photo", "remove_photo"]
+
+    def validate(self, attrs):
+        # Neither key sent means "keep the current photo".
+        if attrs.pop("remove_photo", False) and "photo" not in attrs:
+            attrs["photo"] = None
+        return attrs
 
 
 class MyPrinterProfileView(APIView):

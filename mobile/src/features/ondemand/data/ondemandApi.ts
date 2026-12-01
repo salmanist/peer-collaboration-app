@@ -1,11 +1,13 @@
 import { Platform } from "react-native";
 import { apiClient } from "../../../core/network/apiClient";
+import { appendImageToFormData, multipartConfig, type PickedImage } from "../../../core/network/imageUpload";
 
 export type RideRole = "driver" | "rider";
 
 export interface RideProfile {
   id: number;
   role: RideRole;
+  photo?: string | null;
   vehicle_make: string;
   vehicle_model: string;
   vehicle_colour: string;
@@ -33,8 +35,19 @@ export async function getMyRideProfile() {
 }
 
 // A rider sends vehicle details to the admin; they become a driver once it is approved.
-export async function applyToDrive(application: DriverApplication) {
-  const { data } = await apiClient.post<RideProfile>("/ondemand/profile/apply/", application);
+export async function applyToDrive(application: DriverApplication, photo: PickedImage | null) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(application)) form.append(key, String(value));
+  if (photo) await appendImageToFormData(form, "photo", photo);
+  const { data } = await apiClient.post<RideProfile>("/ondemand/profile/apply/", form, multipartConfig());
+  return data;
+}
+
+// Adds or replaces an existing driver's photo; approval is not affected.
+export async function updateDriverPhoto(photo: PickedImage) {
+  const form = new FormData();
+  await appendImageToFormData(form, "photo", photo);
+  const { data } = await apiClient.patch<RideProfile>("/ondemand/profile/", form, multipartConfig());
   return data;
 }
 
@@ -87,7 +100,7 @@ export interface OnDemandRide {
   cancelled_by: "" | "rider" | "driver";
   ratings?: import("../../reports/data/reportsApi").RatingEntry[];
   rider: { id: number; full_name: string; rating?: { average: number; count: number } };
-  driver: { id: number; full_name: string; vehicle: string; plate_number: string; lat: number | null; lng: number | null } | null;
+  driver: { id: number; full_name: string; photo?: string | null; vehicle: string; plate_number: string; lat: number | null; lng: number | null } | null;
   pickup_label: string;
   pickup_lat: number;
   pickup_lng: number;

@@ -110,6 +110,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     disabled_reason = models.CharField(max_length=255, blank=True, default="")
     # Optional admin-granted semester extension (e.g. "FA27") for students covering an extra/failed subject.
     active_until_session = models.CharField(max_length=16, blank=True, default="")
+    # Expiry session the student was last told about ("access has ended"), so the notice is sent once.
+    alumni_notified_for = models.CharField(max_length=16, blank=True, default="")
 
     @property
     def is_admin(self) -> bool:

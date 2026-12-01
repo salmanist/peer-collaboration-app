@@ -19,6 +19,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { deleteMyPrinterProfile, getMyPrinterProfile, saveMyPrinterProfile } from "../data/printingApi";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
+import { ProfilePhotoField } from "../../../core/components/ProfilePhoto";
+import type { PickedImage } from "../../../core/network/imageUpload";
 import { confirmAction } from "../../../core/ui/confirmAction";
 
 export default function PrinterRegisterScreen() {
@@ -28,6 +30,9 @@ export default function PrinterRegisterScreen() {
   const [suspendedReason, setSuspendedReason] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
   const [locationNote, setLocationNote] = useState("");
+  const [photo, setPhoto] = useState<PickedImage | null>(null);
+  const [savedPhoto, setSavedPhoto] = useState<string | null>(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
   const [supportsColor, setSupportsColor] = useState(false);
   const [supportsDoubleSided, setSupportsDoubleSided] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +50,7 @@ export default function PrinterRegisterScreen() {
           setIsLoaded(true);
           if (profile) {
             setLocationNote(profile.location_note);
+            setSavedPhoto(profile.photo ?? null);
             setSupportsColor(profile.supports_color);
             setSupportsDoubleSided(profile.supports_double_sided);
           }
@@ -61,7 +67,7 @@ export default function PrinterRegisterScreen() {
         location_note: locationNote.trim(),
         supports_color: supportsColor,
         supports_double_sided: supportsDoubleSided,
-      });
+      }, photo, removePhoto);
       router.replace("/(app)/printing");
     } catch (err: any) {
       const detail = err?.response?.data;
@@ -148,6 +154,20 @@ export default function PrinterRegisterScreen() {
             </Text>
           </View>
         </View>
+
+        <ProfilePhotoField
+          picked={photo}
+          currentUrl={removePhoto ? null : savedPhoto}
+          disabled={isBusy}
+          onPick={(image) => {
+            setPhoto(image);
+            setRemovePhoto(false);
+          }}
+          onRemove={() => {
+            setPhoto(null);
+            setRemovePhoto(true);
+          }}
+        />
 
         {/* Location note */}
           <View style={styles.inputGroup}>

@@ -24,6 +24,7 @@ import { BookSessionModal } from "./BookSessionModal";
 import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 import type { TutorProfile } from "../tutoring";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
+import { ProfileAvatar } from "../../../core/components/ProfilePhoto";
 
 // Department code formatter (e.g. BSCS, BSSE, BSIT)
 const formatDepartmentCode = (dept?: any) => {
@@ -129,7 +130,7 @@ export function TutorProfileScreen() {
         {/* Header Profile Card */}
         <View style={styles.profileCard}>
           <View style={styles.avatar}>
-            <MaterialCommunityIcons name="account" size={44} color={appColors.primary} />
+            <ProfileAvatar uri={tutor.photo} name={tutor.tutor_name} size={72} />
           </View>
 
           <Text style={styles.tutorName}>{cleanSampleText(tutor.tutor_name)}</Text>
@@ -379,18 +380,7 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   avatar: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: appColors.sageTint,
-    justifyContent: "center",
-    alignItems: "center",
     marginBottom: 12,
-  },
-  avatarText: {
-    fontSize: 28,
-    fontWeight: "800",
-    color: appColors.gold,
   },
   tutorName: {
     fontSize: 20,

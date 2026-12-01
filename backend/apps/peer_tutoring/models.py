@@ -24,6 +24,8 @@ class TutorProfile(models.Model):
         choices=ProfileType.choices,
         default=ProfileType.TUTOR,
     )
+    # null (not just blank) so older code sharing this database can still insert rows.
+    photo = models.ImageField(upload_to="profile_photos/", null=True, blank=True)
     headline = models.CharField(max_length=255)
     bio = models.TextField(max_length=2000)
     subjects = models.JSONField(default=list, blank=True)

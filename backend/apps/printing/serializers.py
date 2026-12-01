@@ -4,6 +4,7 @@ import re
 from rest_framework import serializers
 
 from accounts.models import User
+from common.photos import photo_url
 
 from .models import PrinterProfile, PrintRating, PrintRequest
 
@@ -42,7 +43,7 @@ class PrinterProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = PrinterProfile
         fields = [
-            "id", "full_name", "department", "location_note", "supports_color", "supports_double_sided", "is_approved",
+            "id", "full_name", "department", "photo", "location_note", "supports_color", "supports_double_sided", "is_approved",
             "is_suspended", "suspension_reason", "average_rating", "rating_count",
         ]
         read_only_fields = ["is_approved", "is_suspended", "suspension_reason"]
@@ -60,6 +61,8 @@ class PrintRequestSerializer(serializers.ModelSerializer):
     requester = PrintUserSerializer(read_only=True)
     printer = PrintUserSerializer(read_only=True)
     target_printer = PrintUserSerializer(read_only=True)
+    printer_photo = serializers.SerializerMethodField()
+    target_printer_photo = serializers.SerializerMethodField()
     # Write side of target_printer: just the chosen printer's user id.
     target_printer_id = serializers.PrimaryKeyRelatedField(
         source="target_printer",
@@ -77,7 +80,7 @@ class PrintRequestSerializer(serializers.ModelSerializer):
     class Meta:
         model = PrintRequest
         fields = [
-            "id", "requester", "printer", "target_printer", "target_printer_id", "document", "note_file_id", "document_name",
+            "id", "requester", "printer", "printer_photo", "target_printer", "target_printer_photo", "target_printer_id", "document", "note_file_id", "document_name",
             "page_range", "copies", "is_color", "is_double_sided", "status", "collection_note", "rating", "ratings",
             "created_at", "accepted_at", "completed_at",
         ]
@@ -114,6 +117,15 @@ class PrintRequestSerializer(serializers.ModelSerializer):
         from apps.reports.ratings import ratings_map
 
         return ratings_map("printing", [print_request.pk])[print_request.pk]
+
+    def _printer_photo(self, user):
+        return photo_url(getattr(user, "printer_profile", None), self.context.get("request"))
+
+    def get_printer_photo(self, print_request):
+        return self._printer_photo(print_request.printer)
+
+    def get_target_printer_photo(self, print_request):
+        return self._printer_photo(print_request.target_printer)
 
     def get_document_name(self, print_request):
         return os.path.basename(print_request.document.name)

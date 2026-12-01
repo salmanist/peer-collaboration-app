@@ -1,3 +1,4 @@
+import { ProfileAvatar } from "../../../core/components/ProfilePhoto";
 import { WarningChip } from "./WarningChip";
 import { RatingPair } from "../../reports/presentation/RatingPair";
 import type { RatingEntry } from "../../reports/data/reportsApi";
@@ -11,7 +12,7 @@ import { apiClient } from "../../../core/network/apiClient";
 
 export type ManagedModule = "library" | "printing" | "rides";
 type RecordFile = { name: string; url: string };
-type RecordItem = { warnings?: number; pending_reports?: number; ratings?: RatingEntry[]; id: number; title: string; description: string; owner_email: string; status: string; actions: string[]; files?: RecordFile[] };
+type RecordItem = { warnings?: number; pending_reports?: number; ratings?: RatingEntry[]; id: number; photo?: string | null; title: string; description: string; owner_email: string; status: string; actions: string[]; files?: RecordFile[] };
 type Result = { count: number; next: string | null; previous: string | null; results: RecordItem[] };
 const sections = {
   library: [{ key: "projects", label: "Projects" }, { key: "notes", label: "Notes" }],
@@ -80,6 +81,7 @@ export function AdminModulePanel({ module, refreshing, pendingCounts, onMutate }
     <View style={styles.row}><Text>{data?.count ?? 0} records</Text><Pressable onPress={() => { setRevision(v => v + 1); onMutate?.(); }}><Text style={styles.link}>Refresh</Text></Pressable></View>
     {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
     {loading ? <LoadingSkeleton variant="list" /> : data?.results.length === 0 ? <Text>No records found.</Text> : data?.results.map((item, i) => <View key={`${item.id}-${i}`} style={styles.card}>
+      {item.photo !== undefined && <ProfileAvatar uri={item.photo} name={item.owner_email} size={52} />}
       <Text style={styles.title}>{item.title}</Text>
       <Text style={styles.meta}>#{item.id} · {item.owner_email}</Text>
       {!!item.description && <Text>{item.description}</Text>}

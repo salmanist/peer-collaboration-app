@@ -40,6 +40,7 @@ interface SessionState {
   accessToken: string | null;
   refreshToken: string | null;
   isHydrated: boolean;
+  signOutNotice: string | null; // why the app signed the user out; shown on the login screen
   hydrate: () => Promise<void>;
   setSession: (tokens: { access: string; refresh: string }, user: AuthedUser) => Promise<void>;
   setAccessToken: (access: string, refresh?: string) => Promise<void>;
@@ -56,6 +57,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   accessToken: null,
   refreshToken: null,
   isHydrated: false,
+  signOutNotice: null,
 
   hydrate: async () => {
     const [access, refresh, rawUser] = await Promise.all([
@@ -77,7 +79,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       storage.setItemAsync(REFRESH_KEY, tokens.refresh),
       storage.setItemAsync(USER_KEY, JSON.stringify(user ?? null)),
     ]);
-    set({ accessToken: tokens.access, refreshToken: tokens.refresh, user });
+    set({ accessToken: tokens.access, refreshToken: tokens.refresh, user, signOutNotice: null });
   },
 
   // The backend rotates refresh tokens, so a refresh response may carry a new one.

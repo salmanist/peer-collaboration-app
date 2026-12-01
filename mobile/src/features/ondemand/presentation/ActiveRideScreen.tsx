@@ -21,6 +21,7 @@ import { getCurrentRide, getRide, rideAction, type OnDemandRide, type RideStatus
 import { RideMap } from "./RideMap";
 import { usePolling } from "./usePolling";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
+import { ProfileAvatar } from "../../../core/components/ProfilePhoto";
 import { confirmAction } from "../../../core/ui/confirmAction";
 import { ReportProfileButton } from "../../reports/presentation/ReportProfileButton";
 import { RatingPair } from "../../reports/presentation/RatingPair";
@@ -318,9 +319,7 @@ export default function ActiveRideScreen({ embedded = false, initialRide, onClos
           <View style={styles.card}>
             <Text style={styles.cardSectionLabel}>YOUR DRIVER</Text>
             <View style={styles.profileRow}>
-              <View style={styles.avatarCircle}>
-                <MaterialCommunityIcons name="steering" size={24} color={appColors.primary} />
-              </View>
+              <ProfileAvatar uri={ride.driver.photo} name={ride.driver.full_name} size={44} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.profileName}>{ride.driver.full_name}</Text>
                 <Text style={styles.profileDetail}>{ride.driver.vehicle}</Text>

@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import { apiClient } from "../../../core/network/apiClient";
+import { appendImageToFormData, getMultipartHeaders, type PickedImage } from "../../../core/network/imageUpload";
 import type {
   AcademicCourse,
   CollaborationRequest,
@@ -17,38 +18,6 @@ import type {
   TutoringNotificationSummary,
   TutoringSession,
 } from "../tutoring";
-
-function getMultipartHeaders(isFormData: boolean): Record<string, string> | undefined {
-  if (!isFormData) return undefined;
-  if (Platform.OS === "web") return undefined;
-  return { "Content-Type": "multipart/form-data" };
-}
-
-async function appendImageToFormData(
-  formData: FormData,
-  fieldName: string,
-  imageObj: { uri: string; name?: string; type?: string },
-) {
-  if (Platform.OS === "web") {
-    try {
-      const response = await fetch(imageObj.uri);
-      const blob = await response.blob();
-      const filename = imageObj.name || `photo_${Date.now()}.jpg`;
-      formData.append(fieldName, blob, filename);
-    } catch {
-      formData.append(fieldName, imageObj.uri);
-    }
-  } else {
-    const uri = Platform.OS === "android" ? imageObj.uri : imageObj.uri.replace("file://", "");
-    const uriParts = imageObj.uri.split(".");
-    const fileType = uriParts[uriParts.length - 1] || "jpg";
-    formData.append(fieldName, {
-      uri,
-      name: imageObj.name || `photo_${Date.now()}.${fileType}`,
-      type: imageObj.type || `image/${fileType === "jpg" ? "jpeg" : fileType}`,
-    } as any);
-  }
-}
 
 export async function fetchAcademicCourses(params?: { department?: string; search?: string }) {
   const { data } = await apiClient.get<AcademicCourse[]>("/tutoring/catalog/courses/", { params });
@@ -90,8 +59,9 @@ export async function fetchMyTutorProfile() {
 }
 
 // Profile + proof is sent as multipart so certificates can be attached. List fields go as JSON strings.
-function buildTutorForm(payload: Partial<CreateTutorProfilePayload>, files: ProofFile[]) {
+async function buildTutorForm(payload: Partial<CreateTutorProfilePayload>, files: ProofFile[], photo?: PickedImage | null) {
   const form = new FormData();
+  if (photo) await appendImageToFormData(form, "photo", photo);
   for (const [key, value] of Object.entries(payload)) {
     if (value === undefined || value === null) continue;
     form.append(key, Array.isArray(value) ? JSON.stringify(value) : String(value));
@@ -106,8 +76,8 @@ function buildTutorForm(payload: Partial<CreateTutorProfilePayload>, files: Proo
   return form;
 }
 
-export async function createTutorProfile(payload: CreateTutorProfilePayload, files: ProofFile[] = []) {
-  const { data } = await apiClient.post<TutorProfile>("/tutoring/tutors/", buildTutorForm(payload, files));
+export async function createTutorProfile(payload: CreateTutorProfilePayload, files: ProofFile[] = [], photo?: PickedImage | null) {
+  const { data } = await apiClient.post<TutorProfile>("/tutoring/tutors/", await buildTutorForm(payload, files, photo));
   return data;
 }
 
@@ -120,8 +90,8 @@ export async function deleteMyTutorProfile() {
   await apiClient.delete("/tutoring/tutors/me/");
 }
 
-export async function updateTutorProfile(id: number, payload: Partial<CreateTutorProfilePayload>, files: ProofFile[] = []) {
-  const { data } = await apiClient.patch<TutorProfile>(`/tutoring/tutors/${id}/`, buildTutorForm(payload, files));
+export async function updateTutorProfile(id: number, payload: Partial<CreateTutorProfilePayload>, files: ProofFile[] = [], photo?: PickedImage | null) {
+  const { data } = await apiClient.patch<TutorProfile>(`/tutoring/tutors/${id}/`, await buildTutorForm(payload, files, photo));
   return data;
 }
 

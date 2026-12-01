@@ -1,5 +1,5 @@
-import { Platform } from "react-native";
 import { apiClient } from "../../../core/network/apiClient";
+import { appendImageToFormData, getMultipartHeaders } from "../../../core/network/imageUpload";
 import type {
   CreateItemClaimPayload,
   CreateLostAndFoundPayload,
@@ -14,38 +14,6 @@ import type {
   PaginatedItemClaims,
   PaginatedLostAndFoundItems,
 } from "../lostAndFound";
-
-function getMultipartHeaders(isFormData: boolean): Record<string, string> | undefined {
-  if (!isFormData) return undefined;
-  if (Platform.OS === "web") return undefined;
-  return { "Content-Type": "multipart/form-data" };
-}
-
-async function appendImageToFormData(
-  formData: FormData,
-  fieldName: string,
-  imageObj: { uri: string; name?: string; type?: string },
-) {
-  if (Platform.OS === "web") {
-    try {
-      const response = await fetch(imageObj.uri);
-      const blob = await response.blob();
-      const filename = imageObj.name || `photo_${Date.now()}.jpg`;
-      formData.append(fieldName, blob, filename);
-    } catch {
-      formData.append(fieldName, imageObj.uri);
-    }
-  } else {
-    const uri = Platform.OS === "android" ? imageObj.uri : imageObj.uri.replace("file://", "");
-    const uriParts = imageObj.uri.split(".");
-    const fileType = uriParts[uriParts.length - 1] || "jpg";
-    formData.append(fieldName, {
-      uri,
-      name: imageObj.name || `photo_${Date.now()}.${fileType}`,
-      type: imageObj.type || `image/${fileType === "jpg" ? "jpeg" : fileType}`,
-    } as any);
-  }
-}
 
 async function buildItemFormData(payload: Partial<CreateLostAndFoundPayload>): Promise<FormData | Record<string, any>> {
   if (!payload.image || typeof payload.image === "string") {

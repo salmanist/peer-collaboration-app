@@ -31,6 +31,7 @@ import { useSessionStore } from "../../../core/auth/session";
 import { AdminOverviewSkeleton } from "../../../core/components/Skeleton";
 import { ImageSourceModal } from "../../../core/components/ImageSourceModal";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
+import { ProfileAvatar } from "../../../core/components/ProfilePhoto";
 import { PasswordInput } from "../../../core/components/PasswordInput";
 import { confirmAction } from "../../../core/ui/confirmAction";
 import { API_BASE_URL } from "../../../core/network/apiClient";
@@ -138,6 +139,7 @@ export function AdminCenterScreen() {
 
   // User Password Edit Modal state
   const [passwordModalUser, setPasswordModalUser] = useState<AdminUserItem | null>(null);
+  const [extendMenuUser, setExtendMenuUser] = useState<AdminUserItem | null>(null);
   const [newUserPassword, setNewUserPassword] = useState("");
   const [isSavingUserPassword, setIsSavingUserPassword] = useState(false);
   const [adminPwModalOpen, setAdminPwModalOpen] = useState(false);
@@ -712,14 +714,19 @@ export function AdminCenterScreen() {
     Alert.alert(title, msg);
   };
 
-  const handleExtendStudentSemester = (u: AdminUserItem) => {
-    const targetSem = u.next_extension_session || "next semester";
+  const handleExtendStudentSemester = (u: AdminUserItem, kind: "semester" | "summer" = "semester") => {
+    const isSummer = kind === "summer";
+    const targetSem = isSummer
+      ? `${u.next_summer_session || "summer"} (summer semester, until 31 August)`
+      : u.next_extension_session || "next semester";
+    // Only one extension is active at a time; the new one replaces the old.
+    const replaces = u.active_until_session ? ` This replaces their current extension (${u.active_until_session}).` : "";
     confirmAction(
       "Extend Student Access?",
-      `Extend ${u.full_name}'s student status through ${targetSem} (for covering an extra/failed subject) and keep their account active?`,
+      `Extend ${u.full_name}'s student status through ${targetSem} (for covering an extra/failed subject) and keep their account active?${replaces}`,
       async () => {
         try {
-          await updateAdminUser(u.id, { extend_semester: true });
+          await updateAdminUser(u.id, isSummer ? { extend_summer: true } : { extend_semester: true });
           const res = await fetchAdminUsers();
           setUsers(res.users);
           showNotice("Access Extended", `${u.full_name} is now active through ${targetSem}.`);
@@ -727,7 +734,7 @@ export function AdminCenterScreen() {
           showNotice("Error", err?.response?.data?.error || "Could not extend student access.");
         }
       },
-      `Extend to ${targetSem}`,
+      isSummer ? "Extend to summer" : `Extend to ${targetSem}`,
       false,
     );
   };
@@ -1529,6 +1536,9 @@ export function AdminCenterScreen() {
                   .map((tutor) => (
                   <View key={tutor.id} style={styles.adminCard}>
                     <View style={styles.cardHeader}>
+                      <View style={{ marginRight: 10 }}>
+                        <ProfileAvatar uri={tutor.photo} name={tutor.name} size={52} />
+                      </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.cardTitle}>{tutor.name}</Text>
                         <Text style={styles.cardOwner}>
@@ -1980,11 +1990,14 @@ export function AdminCenterScreen() {
                       {!isUserAdmin(u) && (
                         <Pressable
                           style={[styles.toggleActiveBtn, { backgroundColor: u.is_alumni ? appColors.gold : appColors.surfaceMuted, borderWidth: 1, borderColor: appColors.border }]}
-                          onPress={() => handleExtendStudentSemester(u)}
+                          onPress={() => setExtendMenuUser(u)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Extend access for ${u.full_name}`}
                         >
-                          <Text style={[styles.toggleActiveBtnText, { color: appColors.text }]}>
-                            {`Extend to ${u.next_extension_session || "+1 Sem"}`}
-                          </Text>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                            <Text style={[styles.toggleActiveBtnText, { color: appColors.text }]}>Extend access</Text>
+                            <MaterialCommunityIcons name="chevron-down" size={16} color={appColors.text} />
+                          </View>
                         </Pressable>
                       )}
                       <Pressable
@@ -2085,6 +2098,41 @@ export function AdminCenterScreen() {
             </View>
           </View>
         </View>
+      </Modal>
+
+      {/* Dropdown for extending a student's access: next semester or summer (one extension at a time) */}
+      <Modal visible={!!extendMenuUser} transparent animationType="fade" onRequestClose={() => setExtendMenuUser(null)}>
+        <Pressable style={styles.modalOverlay} onPress={() => setExtendMenuUser(null)}>
+          <Pressable style={styles.modalContent} onPress={() => undefined}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Extend access</Text>
+              <Pressable onPress={() => setExtendMenuUser(null)} style={styles.modalCloseBtn}>
+                <MaterialCommunityIcons name="close" size={20} color={appColors.textSecondary} />
+              </Pressable>
+            </View>
+            {extendMenuUser ? (
+              <View style={{ gap: 8 }}>
+                {[
+                  { kind: "semester" as const, icon: "calendar-arrow-right" as const, label: `Extend to ${extendMenuUser.next_extension_session || "next semester"}` },
+                  { kind: "summer" as const, icon: "white-balance-sunny" as const, label: `Extend to summer semester (${extendMenuUser.next_summer_session || "summer"})` },
+                ].map((option) => (
+                  <Pressable
+                    key={option.kind}
+                    style={[styles.toggleActiveBtn, { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: appColors.surfaceMuted, borderWidth: 1, borderColor: appColors.border }]}
+                    onPress={() => {
+                      const target = extendMenuUser;
+                      setExtendMenuUser(null);
+                      handleExtendStudentSemester(target, option.kind);
+                    }}
+                  >
+                    <MaterialCommunityIcons name={option.icon} size={18} color={appColors.primary} />
+                    <Text style={[styles.toggleActiveBtnText, { color: appColors.text }]}>{option.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+          </Pressable>
+        </Pressable>
       </Modal>
 
       {/* Modal for Editing Student Password */}

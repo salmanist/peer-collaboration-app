@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from apps.reports.models import student_rating
+from common.photos import photo_url, profile_photo_field
 from .models import OnDemandRide, PeerRideChatMessage, PeerRideRequest, Place, RideProfile
 
 VEHICLE_FIELDS = ["vehicle_make", "vehicle_model", "vehicle_colour", "plate_number", "vehicle_seats"]
@@ -11,16 +12,18 @@ class RideProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RideProfile
-        fields = ["id", "role", *VEHICLE_FIELDS, "is_approved", "is_suspended", "suspension_reason", "is_online", "created_at"]
+        fields = ["id", "role", "photo", *VEHICLE_FIELDS, "is_approved", "is_suspended", "suspension_reason", "is_online", "created_at"]
         read_only_fields = fields
 
 
 class DriverApplicationSerializer(serializers.ModelSerializer):
     """A rider's application to become a driver: every vehicle detail is required."""
 
+    photo = profile_photo_field(required=False)
+
     class Meta:
         model = RideProfile
-        fields = VEHICLE_FIELDS
+        fields = [*VEHICLE_FIELDS, "photo"]
         extra_kwargs = {
             **{name: {"required": True, "allow_blank": False} for name in VEHICLE_FIELDS if name != "vehicle_seats"},
             "vehicle_seats": {"required": True, "allow_null": False},
@@ -28,6 +31,19 @@ class DriverApplicationSerializer(serializers.ModelSerializer):
 
     def validate_plate_number(self, plate_number):
         return plate_number.strip().upper()
+
+    def validate(self, attrs):
+        if not attrs.get("photo") and not (self.instance and self.instance.photo):
+            raise serializers.ValidationError({"photo": "Please add a profile photo."})
+        return attrs
+
+
+class DriverPhotoSerializer(serializers.ModelSerializer):
+    photo = profile_photo_field()
+
+    class Meta:
+        model = RideProfile
+        fields = ["photo"]
 
 
 class PlaceSerializer(serializers.ModelSerializer):
@@ -91,6 +107,7 @@ class OnDemandRideSerializer(serializers.ModelSerializer):
         return {
             "id": ride.driver_id,
             "full_name": ride.driver.full_name or ride.driver.email,
+            "photo": photo_url(profile, self.context.get("request")),
             "vehicle": f"{profile.vehicle_colour} {profile.vehicle_make} {profile.vehicle_model}",
             "plate_number": profile.plate_number,
             "lat": profile.last_lat,

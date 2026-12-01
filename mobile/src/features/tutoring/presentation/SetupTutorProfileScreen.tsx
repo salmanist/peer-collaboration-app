@@ -47,6 +47,8 @@ import {
 import { useOneTimeNotice } from "../../../core/ui/useOneTimeNotice";
 import { uploadErrorMessage } from "../../../core/network/errorMessage";
 import { NotificationBellButton } from "../../../core/components/NotificationBellButton";
+import { ProfilePhotoField } from "../../../core/components/ProfilePhoto";
+import type { PickedImage } from "../../../core/network/imageUpload";
 
 export function SetupTutorProfileScreen() {
   const router = useRouter();
@@ -75,6 +77,8 @@ export function SetupTutorProfileScreen() {
   const [proofFiles, setProofFiles] = useState<ProofFile[]>([]);
   const [proofLinks, setProofLinks] = useState<string[]>([""]);
   const [certError, setCertError] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<PickedImage | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -377,6 +381,11 @@ export function SetupTutorProfileScreen() {
       );
       return;
     }
+    if (!photo && !existingProfile?.photo) {
+      setPhotoError("Please add a profile photo.");
+      setErrorMsg("Please add a profile photo before saving your profile.");
+      return;
+    }
     if (!headline.trim()) {
       setErrorMsg("Please provide a headline (e.g. 'Senior CS student | DSA & OOP tutor').");
       return;
@@ -422,10 +431,10 @@ export function SetupTutorProfileScreen() {
 
     try {
       if (existingProfile) {
-        await updateTutorProfile(existingProfile.id, payload, proofFiles);
+        await updateTutorProfile(existingProfile.id, payload, proofFiles, photo);
         showMessage("Applied for tutor successfully", "Your profile was sent to the admin for approval again. You'll be notified of the decision.");
       } else {
-        await createTutorProfile(payload, proofFiles);
+        await createTutorProfile(payload, proofFiles, photo);
         showMessage("Applied for tutor successfully", "An admin will review your proof. You'll be notified once it is approved or rejected.");
       }
       await pollSummary();
@@ -587,6 +596,20 @@ export function SetupTutorProfileScreen() {
             <Text style={styles.typeOptionSub}>Academics & skills</Text>
           </Pressable>
         </View>
+
+        <ProfilePhotoField
+          required
+          picked={photo}
+          currentUrl={existingProfile?.photo}
+          name={existingProfile?.tutor_name}
+          error={photoError}
+          disabled={isSaving}
+          onPick={(image) => {
+            setPhoto(image);
+            setPhotoError(null);
+            setErrorMsg(null);
+          }}
+        />
 
         {/* Headline */}
         <View style={styles.formGroup}>
